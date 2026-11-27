@@ -26,6 +26,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -45,6 +47,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Home
@@ -183,6 +188,85 @@ fun YesifyApp(vm: MainViewModel) {
             AnimatedVisibility(nowPlaying && player.track != null, enter = fadeIn(tween(200)), exit = fadeOut(tween(220))) {
                 CompositionLocalProvider(LocalPlayerMorph provides PlayerMorph(this@SharedTransitionLayout, this)) {
                     NowPlayingScreen(vm)
+                }
+            }
+
+            ImportSheet(vm)
+        }
+    }
+}
+
+/** Import from Spotify: paste a link, then watch its songs being found on YouTube Music. */
+@Composable
+private fun ImportSheet(vm: MainViewModel) {
+    val ui by vm.import.collectAsStateWithLifecycle()
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    // A Spotify link already copied fills itself in.
+    androidx.compose.runtime.LaunchedEffect(ui.open) {
+        if (ui.open && ui.link.isEmpty()) {
+            @Suppress("DEPRECATION")
+            clipboard.getText()?.text?.takeIf { com.yesd3v.yesify.data.Spotify.parseLink(it) != null }?.let(vm::onImportLink)
+        }
+    }
+    if (ui.open) BackHandler { vm.dismissImport() }
+
+    AnimatedVisibility(ui.open, enter = fadeIn(tween(200)), exit = fadeOut(tween(200))) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)).pointerInput(Unit) { detectTapGestures { vm.dismissImport() } })
+    }
+    Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
+        AnimatedVisibility(
+            ui.open,
+            enter = slideInVertically(spring(dampingRatio = 0.82f, stiffness = 380f)) { it } + fadeIn(),
+            exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(200)),
+        ) {
+            Column(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp)
+                    .clip(RoundedCornerShape(30.dp)).background(Color(0xF2181820))
+                    .pointerInput(Unit) { detectTapGestures { } } // taps inside don't close it
+                    .padding(22.dp),
+            ) {
+                Text("Import from Spotify", fontWeight = FontWeight.Black, fontSize = 24.sp)
+                Text("Paste a link to a public playlist, album or song. Its songs are found on YouTube Music and saved to your Library.",
+                    color = Glass.TextDim, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+                AnimatedContent(ui.running, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) using SizeTransform(clip = false) }, label = "importStage") { running ->
+                    if (!running) Column {
+                        androidx.compose.material3.TextField(
+                            ui.link, vm::onImportLink, singleLine = true, placeholder = { Text("open.spotify.com/playlist/…") },
+                            shape = RoundedCornerShape(16.dp),
+                            colors = androidx.compose.material3.TextFieldDefaults.colors(
+                                focusedContainerColor = Glass.FillStrong, unfocusedContainerColor = Glass.Fill,
+                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, cursorColor = Color.White,
+                            ),
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { vm.runImport() }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        AnimatedVisibility(ui.error != null) {
+                            Text(ui.error.orEmpty(), color = Color(0xFFFF8A80), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.padding(top = 10.dp))
+                        }
+                        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PillButton("Paste", Icons.Rounded.ContentPaste, false, Modifier.weight(1f)) {
+                                @Suppress("DEPRECATION")
+                                clipboard.getText()?.text?.let(vm::onImportLink)
+                            }
+                            PillButton("Import", Icons.Rounded.Download, true, Modifier.weight(1f)) { vm.runImport() }
+                        }
+                    } else Column {
+                        Text(ui.stage.orEmpty(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        val f = if (ui.total > 0) ui.done.toFloat() / ui.total else 0f
+                        val shown by animateFloatAsState(f, tween(300), label = "importProgress")
+                        if (ui.total > 0) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { shown }, color = Color.White, trackColor = Color.White.copy(alpha = 0.18f),
+                                modifier = Modifier.fillMaxWidth().padding(top = 14.dp).height(6.dp).clip(CircleShape),
+                            )
+                            Text("${ui.done} of ${ui.total} songs", color = Glass.TextDim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                        } else androidx.compose.material3.LinearProgressIndicator(
+                            color = Color.White, trackColor = Color.White.copy(alpha = 0.18f),
+                            modifier = Modifier.fillMaxWidth().padding(top = 14.dp).height(6.dp).clip(CircleShape),
+                        )
+                        PillButton("Cancel", Icons.Rounded.Close, false, Modifier.fillMaxWidth().padding(top = 16.dp)) { vm.dismissImport() }
+                    }
                 }
             }
         }

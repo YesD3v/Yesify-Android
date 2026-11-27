@@ -42,6 +42,15 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -94,6 +103,8 @@ fun rememberSongMenu(vm: MainViewModel) = SongMenuActions(
     isLiked = { vm.library.isLiked(it.videoId) },
     goToArtist = vm::openArtist,
     goToAlbum = vm::openAlbum,
+    download = { vm.download(listOf(it)) },
+    removeDownload = { vm.removeDownloads(listOf(it)) },
 )
 
 // ==================================================================== Home
@@ -185,6 +196,7 @@ fun LibraryScreen(vm: MainViewModel) {
     val liked by vm.liked.collectAsStateWithLifecycle()
     val saved by vm.saved.collectAsStateWithLifecycle()
     val history by vm.library.history.collectAsStateWithLifecycle()
+    val downloaded by vm.downloads.tracks.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf<ItemKind?>(null) }
     val shown = saved.filter { filter == null || it.kind == filter }
     val recent = history.map { it.track }.distinctBy { it.videoId }.take(20)
@@ -199,6 +211,14 @@ fun LibraryScreen(vm: MainViewModel) {
                 if (recent.isNotEmpty()) LibraryRow("Recently played", "${recent.size} songs", {
                     Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Glass.FillStrong), Alignment.Center) { Icon(Icons.Rounded.History, null, tint = Color.White) }
                 }) { vm.open(PageRequest(ItemKind.Playlist, "recent", "Recently played", subtitle = "What you've played lately", tracks = recent)) }
+                LibraryRow("Downloads", if (downloaded.isEmpty()) "Songs you download play without internet" else "${downloaded.size} ${if (downloaded.size == 1) "song" else "songs"} on this phone", {
+                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Brush.linearGradient(listOf(Color(0xFF0E7C66), Color(0xFF2BB673)))), Alignment.Center) {
+                        Icon(Icons.Rounded.DownloadForOffline, null, tint = Color.White)
+                    }
+                }) { vm.openDownloads() }
+                LibraryRow("Import from Spotify", "Paste a playlist, album or song link", {
+                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Glass.FillStrong), Alignment.Center) { Icon(Icons.Rounded.Link, null, tint = Color.White) }
+                }) { vm.showImport() }
             }
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
@@ -400,6 +420,7 @@ private fun PageHeader(r: PageRequest, page: MusicPage?, isSaved: Boolean, vm: M
             if (page?.radioVideoId != null || page?.radioPlaylistId != null) {
                 Box(Modifier.size(46.dp).bounceClick { vm.playPageRadio(page!!) }.glass(23.dp, strong = true), Alignment.Center) { Icon(Icons.Rounded.Radio, "Radio", tint = Color.White) }
             }
+            if (songs.isNotEmpty() && page?.kind != ItemKind.Artist) DownloadAllButton(songs, page?.kind ?: r.kind, vm)
             if (canSave) {
                 Box(Modifier.size(46.dp).bounceClick { vm.toggleSave(page!!) }.glass(23.dp, strong = true), Alignment.Center) {
                     AnimatedContent(isSaved, transitionSpec = {
@@ -433,6 +454,55 @@ private fun PageHeader(r: PageRequest, page: MusicPage?, isSaved: Boolean, vm: M
         if (page != null && page.description.isNotEmpty()) Text(page.description, style = MaterialTheme.typography.bodySmall, color = Glass.TextDim,
             maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp))
     }
+}
+
+/**
+ * Downloads every song of an album or playlist. While they come in it shows how far along it is (tap to
+ * stop); once all are on the phone, tapping offers to remove them.
+ */
+@Composable
+private fun DownloadAllButton(songs: List<com.yesd3v.yesify.data.Track>, kind: ItemKind, vm: MainViewModel) {
+    val ids by vm.downloads.ids.collectAsStateWithLifecycle()
+    val progress by vm.downloads.progress.collectAsStateWithLifecycle()
+    val unique = songs.distinctBy { it.videoId }
+    val have = unique.count { it.videoId in ids }
+    val active = unique.filter { it.videoId in progress }
+    val state = when { have == unique.size -> 2; active.isNotEmpty() -> 1; else -> 0 }
+    var confirm by remember { mutableStateOf(false) }
+    Box(
+        Modifier.size(46.dp).bounceClick {
+            when (state) {
+                2 -> confirm = true
+                1 -> vm.removeDownloads(active)
+                else -> vm.download(unique)
+            }
+        }.glass(23.dp, strong = true),
+        Alignment.Center,
+    ) {
+        AnimatedContent(state, transitionSpec = { (scaleIn(bouncy()) + fadeIn()) togetherWith (scaleOut() + fadeOut()) }, label = "dlAll") { st ->
+            when (st) {
+                2 -> Icon(Icons.Rounded.DownloadDone, "Downloaded", tint = Color.White)
+                1 -> {
+                    val f = ((have + active.sumOf { (progress[it.videoId] ?: 0f).toDouble() }) / unique.size).toFloat()
+                    val shown by animateFloatAsState(f, label = "dlAllProgress")
+                    Box(contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(progress = { shown }, color = Color.White, trackColor = Color.White.copy(alpha = 0.2f),
+                            strokeWidth = 3.dp, modifier = Modifier.size(28.dp))
+                        Icon(Icons.Rounded.Stop, "Stop downloading", tint = Color.White, modifier = Modifier.size(14.dp))
+                    }
+                }
+                else -> Icon(Icons.Rounded.Download, "Download", tint = Color.White)
+            }
+        }
+    }
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        containerColor = Color(0xF0202028),
+        title = { Text("Remove downloads?", fontWeight = FontWeight.Bold) },
+        text = { Text("The ${unique.size} songs of this ${if (kind == ItemKind.Album) "album" else "playlist"} will be removed from your phone. You can download them again any time.") },
+        confirmButton = { TextButton({ confirm = false; vm.removeDownloads(unique) }) { Text("Remove", color = Color(0xFFFF6B6B), fontWeight = FontWeight.Bold) } },
+        dismissButton = { TextButton({ confirm = false }) { Text("Cancel", color = Color.White) } },
+    )
 }
 
 // ==================================================================== Radio

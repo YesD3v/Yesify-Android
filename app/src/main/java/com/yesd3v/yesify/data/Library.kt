@@ -45,9 +45,17 @@ class Library(dir: File) {
 
     fun toggleSave(item: HomeItem): Boolean {
         val now = !isSaved(item.id)
-        _saved.value = if (now) listOf(item.copy(tracks = null)) + _saved.value else _saved.value.filter { it.id != item.id }
+        // Imported playlists keep their songs (there's nowhere else to load them from).
+        val keep = if (item.id?.startsWith("sp:") == true) item else item.copy(tracks = null)
+        _saved.value = if (now) listOf(keep) + _saved.value else _saved.value.filter { it.id != item.id }
         save()
         return now
+    }
+
+    /** Adds (or refreshes) an imported playlist or album, songs included, at the top of the library. */
+    fun addImported(item: HomeItem) {
+        _saved.value = listOf(item) + _saved.value.filter { it.id != item.id }
+        save()
     }
 
     // ---------------------------------------------------------------- listening history

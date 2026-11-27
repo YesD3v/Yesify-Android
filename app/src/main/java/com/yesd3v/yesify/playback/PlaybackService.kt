@@ -13,6 +13,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -23,6 +24,7 @@ import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.yesd3v.yesify.R
+import com.yesd3v.yesify.data.Downloads
 import com.yesd3v.yesify.data.StreamResolver
 import com.yesd3v.yesify.data.Track
 import com.yesd3v.yesify.ui.MainActivity
@@ -42,9 +44,13 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
 
+        Downloads.init(filesDir)
         val http = OkHttpDataSource.Factory(OkHttpClient()).setUserAgent(StreamResolver.USER_AGENT)
-        val resolving = ResolvingDataSource.Factory(http) { spec ->
-            if (spec.uri.scheme == SCHEME) spec.withUri(StreamResolver.audioUrl(spec.uri.lastPathSegment!!).toUri()) else spec
+        // Downloaded songs play from the phone; the rest stream.
+        val resolving = ResolvingDataSource.Factory(DefaultDataSource.Factory(this, http)) { spec ->
+            if (spec.uri.scheme != SCHEME) return@Factory spec
+            val id = spec.uri.lastPathSegment!!
+            Downloads.file(id)?.let { spec.withUri(Uri.fromFile(it)) } ?: spec.withUri(StreamResolver.audioUrl(id).toUri())
         }
 
         val player = ExoPlayer.Builder(this)
@@ -103,9 +109,12 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = session
 
+    /**
+     * Swiping Yesify away from recent apps closes it, music included. (Playing on after the window is
+     * closed is a PC thing, where Yesify lives in the tray.) Locking the phone or switching apps keeps playing.
+     */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = session?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) stopSelf()
+        pauseAllPlayersAndStopSelf()
     }
 
     override fun onDestroy() {

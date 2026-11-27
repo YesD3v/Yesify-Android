@@ -11,11 +11,13 @@ import androidx.media3.session.SessionToken
 import com.yesd3v.yesify.data.HomeItem
 import com.yesd3v.yesify.data.HomeSection
 import com.yesd3v.yesify.data.ItemKind
+import com.yesd3v.yesify.data.Downloads
 import com.yesd3v.yesify.data.Library
 import com.yesd3v.yesify.data.LyricLine
 import com.yesd3v.yesify.data.Lyrics
 import com.yesd3v.yesify.data.MusicPage
 import com.yesd3v.yesify.data.SearchResults
+import com.yesd3v.yesify.data.Spotify
 import com.yesd3v.yesify.data.Track
 import com.yesd3v.yesify.data.YouTubeMusic
 import com.yesd3v.yesify.playback.PlaybackService
@@ -100,11 +102,25 @@ data class LyricsUi(val videoId: String? = null, val loading: Boolean = false, v
 
 enum class NowPlayingMode { Cover, Lyrics, Queue }
 
+/** The Spotify import sheet: the pasted link, then reading it and finding its songs. */
+data class ImportUi(
+    val open: Boolean = false,
+    val link: String = "",
+    val running: Boolean = false,
+    val stage: String? = null,
+    val done: Int = 0,
+    val total: Int = 0,
+    val error: String? = null,
+)
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
+    companion object { const val DOWNLOADS = "downloads" }
 
     private val music = YouTubeMusic()
     private val lyricsService = Lyrics()
     val library = Library(app.filesDir)
+    private val spotify = Spotify(app.filesDir, music)
+    val downloads = Downloads.apply { init(app.filesDir) }
     private var controller: MediaController? = null
 
     // ---------------------------------------------------------------- navigation
@@ -201,6 +217,62 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openLiked() = open(PageRequest(ItemKind.Playlist, "liked", "Liked Songs", subtitle = "Your favourites", tracks = library.liked.value, liked = true))
+
+    fun openDownloads() = open(PageRequest(ItemKind.Playlist, DOWNLOADS, "Downloads", subtitle = "On this phone, for listening offline", tracks = Downloads.tracks.value))
+
+    // ---------------------------------------------------------------- downloads
+
+    fun download(songs: List<Track>) = Downloads.download(songs)
+    fun removeDownloads(songs: List<Track>) = Downloads.remove(songs.map { it.videoId })
+
+    // ---------------------------------------------------------------- Spotify import
+
+    private val _import = MutableStateFlow(ImportUi())
+    val import: StateFlow<ImportUi> = _import
+    private var importJob: Job? = null
+
+    fun showImport(link: String = "") { if (!_import.value.running) _import.value = ImportUi(open = true, link = link) }
+    fun onImportLink(text: String) { _import.value = _import.value.copy(link = text, error = null) }
+    fun dismissImport() { importJob?.cancel(); _import.value = ImportUi() }
+
+    /**
+     * Reads the Spotify playlist, album or song, finds its songs on YouTube Music and puts it in the
+     * Library (a song just plays).
+     */
+    fun runImport() {
+        val (kind, id) = Spotify.parseLink(_import.value.link) ?: run {
+            _import.value = _import.value.copy(error = "Paste a Spotify playlist, album or song link.")
+            return
+        }
+        if (kind !in setOf("playlist", "album", "track")) {
+            _import.value = _import.value.copy(error = "Spotify $kind links can't be imported. Try a playlist, album or song.")
+            return
+        }
+        importJob?.cancel()
+        importJob = viewModelScope.launch {
+            _import.value = _import.value.copy(running = true, error = null, stage = "Reading from Spotify…", done = 0, total = 0)
+            try {
+                val c = spotify.collection(kind, id)
+                if (c.tracks.isEmpty()) error("That $kind has no songs.")
+                _import.value = _import.value.copy(stage = "Finding songs on YouTube Music…", total = c.tracks.size)
+                val songs = spotify.match(c.tracks) { n -> _import.value = _import.value.copy(done = n) }
+                if (songs.isEmpty()) error("Couldn't find any of its songs on YouTube Music.")
+                _import.value = ImportUi()
+                if (kind == "track") { playSong(songs[0]); return@launch }
+                val missing = c.tracks.size - songs.size
+                val item = HomeItem(
+                    if (kind == "album") ItemKind.Album else ItemKind.Playlist, c.name,
+                    listOf(c.owner, "${songs.size} songs", if (missing > 0) "$missing not found" else null).filter { !it.isNullOrEmpty() }.joinToString(" · "),
+                    id = "sp:$kind:$id", imageUrl = c.imageUrl ?: songs.first().imageUrl, tracks = songs,
+                )
+                library.addImported(item)
+                if (_tab.value != Tab.Library) selectTab(Tab.Library)
+                openItem(item)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _import.value = _import.value.copy(running = false, stage = null, error = e.message ?: "Import failed")
+            }
+        }
+    }
 
     // ---------------------------------------------------------------- Home
 
@@ -312,6 +384,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun runSearch() {
         val q = _search.value.query.trim()
         if (q.isEmpty()) return
+        // A pasted Spotify link imports it.
+        if (Spotify.parseLink(q) != null) { showImport(q); runImport(); return }
         stacks.getValue(Tab.Search).value = emptyList()
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
@@ -462,7 +536,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleSave(page: MusicPage) {
-        library.toggleSave(HomeItem(page.kind, page.title, page.subtitle, page.id, imageUrl = page.imageUrl))
+        // Imported playlists only exist here: their songs are kept with them.
+        val own = page.id?.startsWith("sp:") == true
+        library.toggleSave(HomeItem(page.kind, page.title, page.subtitle, page.id, imageUrl = page.imageUrl, tracks = if (own) page.songs else null))
     }
 
     // ---------------------------------------------------------------- lyrics
@@ -489,6 +565,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         loadHome()
+        // An open Downloads page follows along as songs finish or are removed.
+        viewModelScope.launch {
+            Downloads.tracks.collect { list ->
+                for (s in stacks.values) s.value = s.value.map {
+                    if (it.request.id == DOWNLOADS) it.copy(page = it.page?.copy(songs = list)) else it
+                }
+            }
+        }
         viewModelScope.launch {
             val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
             val c = MediaController.Builder(app, token).buildAsync().await()

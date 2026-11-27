@@ -1,5 +1,17 @@
 package com.yesd3v.yesify.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.RemoveCircleOutline
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.collectAsState
+import com.yesd3v.yesify.data.Downloads
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -210,6 +222,8 @@ class SongMenuActions(
     val isLiked: (Track) -> Boolean,
     val goToArtist: (Track) -> Unit,
     val goToAlbum: (Track) -> Unit,
+    val download: (Track) -> Unit = {},
+    val removeDownload: (Track) -> Unit = {},
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -262,7 +276,23 @@ fun SongRow(
             }
             val sub = listOf(track.artist, formatTime(track.durationMs).takeIf { track.durationMs > 0 && number != null })
                 .filter { !it.isNullOrEmpty() }.joinToString(" · ")
-            if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodyMedium, color = Glass.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val downloaded by Downloads.ids.collectAsState()
+            val progress by Downloads.progress.collectAsState()
+            val p = progress[track.videoId]
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // On the phone: a small arrow; downloading: a filling ring.
+                AnimatedContent(if (track.videoId in downloaded) 2 else if (p != null) 1 else 0, transitionSpec = {
+                    (scaleIn(bouncy()) + fadeIn()) togetherWith (scaleOut() + fadeOut()) using SizeTransform(clip = false)
+                }, label = "dl") { st ->
+                    when (st) {
+                        2 -> Icon(Icons.Rounded.DownloadForOffline, "Downloaded", tint = Glass.TextDim, modifier = Modifier.padding(end = 5.dp).size(15.dp))
+                        1 -> CircularProgressIndicator(progress = { p ?: 0f }, color = Color.White, trackColor = Color.White.copy(alpha = 0.2f),
+                            strokeWidth = 2.dp, modifier = Modifier.padding(end = 6.dp).size(13.dp))
+                        else -> Spacer(Modifier.size(0.dp))
+                    }
+                }
+                if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodyMedium, color = Glass.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         trailing?.invoke()
         if (menu != null) Box {
@@ -288,6 +318,8 @@ fun SongMenu(track: Track, menu: SongMenuActions, open: Boolean, onDismiss: () -
         item(if (liked) "Remove from Liked Songs" else "Add to Liked Songs", if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder) { menu.toggleLike(track) }
         if (track.artist.isNotEmpty()) item("Go to artist", Icons.Rounded.Person) { menu.goToArtist(track) }
         if (track.albumId != null) item("Go to album", Icons.Rounded.Album) { menu.goToAlbum(track) }
+        if (Downloads.isDownloaded(track.videoId)) item("Remove download", Icons.Rounded.RemoveCircleOutline) { menu.removeDownload(track) }
+        else item("Download", Icons.Rounded.Download) { menu.download(track) }
     }
 }
 
