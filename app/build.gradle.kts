@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -13,13 +15,31 @@ android {
         applicationId = "com.yesd3v.yesify"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        // Releases are dated, like the desktop app's: v2026.11.27 (a second one that day: 2026.11.27.2).
+        // The in-app updater compares versionName with the latest GitHub release's tag.
+        versionCode = 2026112700
+        versionName = "2026.11.27"
+    }
+
+    // Every build is signed with the Yesify key (outside the repo, see keystore.properties), so a
+    // release installs over any build, and the updater's APKs over the installed app.
+    val keys = Properties().apply { rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
+    signingConfigs {
+        if (keys.isNotEmpty()) create("yesify") {
+            storeFile = file(keys.getProperty("storeFile"))
+            storePassword = keys.getProperty("storePassword")
+            keyAlias = keys.getProperty("keyAlias")
+            keyPassword = keys.getProperty("keyPassword")
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfigs.findByName("yesify")?.let { signingConfig = it }
+        }
         release {
             isMinifyEnabled = false
+            signingConfigs.findByName("yesify")?.let { signingConfig = it }
         }
     }
 
@@ -29,7 +49,10 @@ android {
         isCoreLibraryDesugaringEnabled = true // NewPipe Extractor needs java.nio on API < 33
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 
     packaging {
         resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES", "META-INF/*.kotlin_module")

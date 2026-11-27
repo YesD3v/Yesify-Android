@@ -193,6 +193,7 @@ fun YesifyApp(vm: MainViewModel) {
             }
 
             ImportSheet(vm)
+            UpdateScreen()
         }
     }
 }

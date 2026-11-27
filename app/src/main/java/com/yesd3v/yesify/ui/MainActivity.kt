@@ -2,6 +2,9 @@ package com.yesd3v.yesify.ui
 
 import android.content.Intent
 import android.os.Bundle
+import androidx.lifecycle.lifecycleScope
+import com.yesd3v.yesify.update.Updater
+import kotlinx.coroutines.launch
 import com.yesd3v.yesify.playback.ImportService
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -20,6 +23,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent { YesifyTheme { YesifyApp(vm) } }
         if (savedInstanceState == null) openFrom(intent)
+    }
+
+    /** Each time Yesify comes to the front: a newer release on GitHub installs itself. */
+    override fun onResume() {
+        super.onResume()
+        lifecycleScope.launch { Updater.checkAndUpdate(this@MainActivity) }
     }
 
     override fun onNewIntent(intent: Intent) {
