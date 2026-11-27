@@ -1,6 +1,11 @@
 package com.yesd3v.yesify.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -97,7 +102,7 @@ fun NowPlayingScreen(vm: MainViewModel) {
     val density = LocalDensity.current
 
     Box(
-        Modifier.fillMaxSize()
+        Modifier.playerShared("player", bounds = true).fillMaxSize()
             .offset { IntOffset(0, dragY.roundToInt().coerceAtLeast(0)) }
             .clip(RoundedCornerShape(if (dragY > 0) 28.dp else 0.dp))
             .background(Glass.Backdrop),
@@ -121,8 +126,14 @@ fun NowPlayingScreen(vm: MainViewModel) {
                 when (m) {
                     NowPlayingMode.Cover -> Column(Modifier.fillMaxSize().padding(horizontal = 26.dp), verticalArrangement = Arrangement.Center) {
                         val scale by animateFloatAsState(if (p.isPlaying) 1f else 0.86f, spring(dampingRatio = 0.6f, stiffness = 300f), label = "cover")
-                        Cover(track.imageUrl, 1.dp, 14.dp, modifier = Modifier.fillMaxWidth().aspectRatio(1f).scale(scale)
-                            .shadow(30.dp, RoundedCornerShape(14.dp)))
+                        // A new song's cover grows in over the old one.
+                        AnimatedContent(track, transitionSpec = {
+                            (fadeIn(tween(320)) + scaleIn(spring(dampingRatio = 0.8f, stiffness = 300f), initialScale = 0.9f)) togetherWith
+                                (fadeOut(tween(220)) + scaleOut(tween(220), targetScale = 0.96f))
+                        }, contentKey = { it.videoId }, label = "npCover") { t ->
+                            Cover(t.imageUrl, 1.dp, 14.dp, modifier = Modifier.playerShared("cover:" + t.videoId).fillMaxWidth().aspectRatio(1f).scale(scale)
+                                .shadow(30.dp, RoundedCornerShape(14.dp)))
+                        }
                         Spacer(Modifier.height(30.dp))
                         TitleRow(track, isLiked, vm, big = true)
                     }
@@ -143,7 +154,9 @@ fun NowPlayingScreen(vm: MainViewModel) {
                     BigButton(Icons.Rounded.SkipPrevious, "Previous", 46.dp, vm::previous)
                     Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
                         if (p.isBuffering && !p.isPlaying) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(54.dp))
-                        else BigButton(if (p.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (p.isPlaying) "Pause" else "Play", 66.dp, vm::togglePlay)
+                        else Box(Modifier.size(76.dp).bounceClick(0.8f, onClick = vm::togglePlay), Alignment.Center) {
+                            PlayPauseIcon(p.isPlaying, Color.White, Modifier.size(56.dp))
+                        }
                     }
                     BigButton(Icons.Rounded.SkipNext, "Next", 46.dp, vm::next, enabled = p.hasNext)
                 }
@@ -163,17 +176,28 @@ fun NowPlayingScreen(vm: MainViewModel) {
 private fun TitleRow(track: Track, isLiked: Boolean, vm: MainViewModel, big: Boolean) {
     var menuOpen by remember { mutableStateOf(false) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(track.title, fontWeight = FontWeight.ExtraBold, fontSize = if (big) 22.sp else 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(track.artist, fontWeight = FontWeight.SemiBold, fontSize = if (big) 18.sp else 15.sp, color = Glass.TextDim, maxLines = 1,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { vm.openArtist(track) })
+        AnimatedContent(track, Modifier.weight(1f), transitionSpec = {
+            (slideInVertically(spring(dampingRatio = 0.85f, stiffness = 380f)) { it / 3 } + fadeIn(tween(260))) togetherWith
+                (slideOutVertically(tween(180)) { -it / 3 } + fadeOut(tween(160)))
+        }, contentKey = { it.videoId }, label = "npTitle") { t ->
+            Column {
+                Text(t.title, fontWeight = FontWeight.ExtraBold, fontSize = if (big) 22.sp else 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(t.artist, fontWeight = FontWeight.SemiBold, fontSize = if (big) 18.sp else 15.sp, color = Glass.TextDim, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { vm.openArtist(t) })
+            }
         }
-        Box(Modifier.size(40.dp).clip(CircleShape).background(Glass.FillStrong).clickable { vm.toggleLike(track) }, Alignment.Center) {
-            Icon(if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (isLiked) "Unlike" else "Like", tint = Color.White, modifier = Modifier.size(22.dp))
+        // The heart pops when you like a song.
+        val pop = remember { androidx.compose.animation.core.Animatable(1f) }
+        LaunchedEffect(isLiked) {
+            if (isLiked) { pop.snapTo(0.6f); pop.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = 500f)) }
+        }
+        Box(Modifier.size(40.dp).bounceClick(0.8f) { vm.toggleLike(track) }.clip(CircleShape).background(Glass.FillStrong), Alignment.Center) {
+            Icon(if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (isLiked) "Unlike" else "Like", tint = Color.White,
+                modifier = Modifier.size(22.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value })
         }
         Spacer(Modifier.width(10.dp))
         Box {
-            Box(Modifier.size(40.dp).clip(CircleShape).background(Glass.FillStrong).clickable { menuOpen = true }, Alignment.Center) {
+            Box(Modifier.size(40.dp).bounceClick(0.8f) { menuOpen = true }.clip(CircleShape).background(Glass.FillStrong), Alignment.Center) {
                 Icon(Icons.Rounded.MoreHoriz, "More", tint = Color.White)
             }
             SongMenu(track, rememberSongMenu(vm), menuOpen) { menuOpen = false }
@@ -184,7 +208,9 @@ private fun TitleRow(track: Track, isLiked: Boolean, vm: MainViewModel, big: Boo
 @Composable
 private fun SmallHeader(track: Track, isLiked: Boolean, vm: MainViewModel) {
     Row(Modifier.padding(horizontal = 22.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Cover(track.imageUrl, 60.dp, 8.dp, modifier = Modifier.clickable { vm.setNpMode(NowPlayingMode.Cover) })
+        AnimatedContent(track, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, contentKey = { it.videoId }, label = "npSmallCover") { t ->
+            Cover(t.imageUrl, 60.dp, 8.dp, modifier = Modifier.playerShared("cover:" + t.videoId).bounceClick(0.9f) { vm.setNpMode(NowPlayingMode.Cover) })
+        }
         Spacer(Modifier.width(14.dp))
         Box(Modifier.weight(1f)) { TitleRow(track, isLiked, vm, big = false) }
     }
@@ -192,17 +218,25 @@ private fun SmallHeader(track: Track, isLiked: Boolean, vm: MainViewModel) {
 
 @Composable
 private fun BigButton(icon: ImageVector, label: String, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit, enabled: Boolean = true) {
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(size + 14.dp)) {
-        Icon(icon, label, tint = if (enabled) Color.White else Glass.TextDim, modifier = Modifier.size(size))
+    Box(Modifier.size(size + 14.dp).bounceClick(0.78f, enabled = enabled, onClick = onClick), Alignment.Center) {
+        val tint by animateColorAsState(if (enabled) Color.White else Glass.TextDim, label = "bigTint")
+        Icon(icon, label, tint = tint, modifier = Modifier.size(size))
     }
 }
 
 @Composable
 private fun ToggleButton(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
+    val bg by animateColorAsState(if (on) Color.White.copy(alpha = 0.22f) else Color.Transparent, tween(220), label = "toggleBg")
+    val tint by animateColorAsState(if (on) Color.White else Glass.TextDim, tween(220), label = "toggleTint")
     Box(
-        Modifier.size(44.dp).clip(CircleShape).then(if (on) Modifier.background(Color.White.copy(alpha = 0.22f)) else Modifier).clickable(onClick = onClick),
+        Modifier.size(44.dp).bounceClick(0.8f, onClick = onClick).clip(CircleShape).background(bg),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, tint = if (on) Color.White else Glass.TextDim, modifier = Modifier.size(24.dp)) }
+    ) {
+        // Swapping icons (repeat / repeat one) pop in.
+        AnimatedContent(icon, transitionSpec = { (scaleIn(bouncy()) + fadeIn()) togetherWith (scaleOut() + fadeOut()) }, label = "toggleIcon") { i ->
+            Icon(i, label, tint = tint, modifier = Modifier.size(24.dp))
+        }
+    }
 }
 
 /** A thin seek bar that thickens while dragged, Apple Music style. */

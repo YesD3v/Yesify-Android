@@ -4,21 +4,32 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,25 +46,27 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Explore
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -71,6 +85,28 @@ import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
+/** The shared-element scopes the mini player and the full player use to morph into each other. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+class PlayerMorph(val shared: SharedTransitionScope, val visibility: AnimatedVisibilityScope)
+
+val LocalPlayerMorph = staticCompositionLocalOf<PlayerMorph?> { null }
+
+/** How the player's pieces travel between the mini player and the full player. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+val PlayerBounds = BoundsTransform { _, _ -> spring(dampingRatio = 0.86f, stiffness = 320f) }
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun Modifier.playerShared(key: String, bounds: Boolean = false): Modifier {
+    val morph = LocalPlayerMorph.current ?: return this
+    return with(morph.shared) {
+        if (bounds) this@playerShared.sharedBounds(rememberSharedContentState(key), morph.visibility, boundsTransform = PlayerBounds,
+            enter = fadeIn(tween(220)), exit = fadeOut(tween(180)))
+        else this@playerShared.sharedElement(rememberSharedContentState(key), morph.visibility, boundsTransform = PlayerBounds)
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun YesifyApp(vm: MainViewModel) {
     val tab by vm.tab.collectAsStateWithLifecycle()
@@ -82,54 +118,73 @@ fun YesifyApp(vm: MainViewModel) {
 
     BackHandler(enabled = nowPlaying || stack.isNotEmpty() || tab != Tab.Home) { vm.back() }
 
-    Box(Modifier.fillMaxSize().background(Glass.Backdrop)) {
-        // Everything the glass bars sit on (and blur).
-        Box(Modifier.fillMaxSize().hazeSource(haze)) {
-            Backdrop(player.track?.imageUrl)
-            AnimatedContent(tab, transitionSpec = { fadeIn(tween(200)) togetherWith fadeOut(tween(150)) }, label = "tab") { t ->
-                val pages by vm.stack(t).collectAsStateWithLifecycle()
-                val top = pages.lastOrNull()
+    SharedTransitionLayout(Modifier.fillMaxSize().background(Glass.Backdrop)) {
+        Box(Modifier.fillMaxSize()) {
+            // Everything the glass pills sit on (and blur).
+            Box(Modifier.fillMaxSize().hazeSource(haze)) {
+                Backdrop(player.track?.imageUrl)
                 AnimatedContent(
-                    top,
+                    tab,
                     transitionSpec = {
-                        val forward = (targetState?.let { pages.indexOf(it) } ?: -1) > (initialState?.let { pages.indexOf(it) } ?: -1)
-                        if (forward) slideInHorizontally { it / 3 } + fadeIn() togetherWith fadeOut(tween(150))
-                        else fadeIn(tween(200)) togetherWith slideOutHorizontally { it / 3 } + fadeOut()
+                        // Slide the way you moved along the tab bar, with a fade.
+                        val dir = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                        (slideInHorizontally(spring(stiffness = 420f, dampingRatio = 0.9f)) { dir * it / 5 } + fadeIn(tween(260))) togetherWith
+                            (slideOutHorizontally(tween(220)) { -dir * it / 8 } + fadeOut(tween(160)))
                     },
-                    contentKey = { it?.request?.let { r -> System.identityHashCode(r) } ?: -1 },
-                    label = "page",
-                ) { page ->
-                    // Each tab and page keeps its scroll position while you're elsewhere.
-                    saveable.SaveableStateProvider(page?.let { "$t/${System.identityHashCode(it.request)}" } ?: "$t") {
-                        if (page != null) {
-                            val live = pages.firstOrNull { it.request === page.request } ?: page
-                            PageScreen(live, vm)
-                        } else when (t) {
-                            Tab.Home -> HomeScreen(vm)
-                            Tab.Explore -> ExploreScreen(vm)
-                            Tab.Library -> LibraryScreen(vm)
-                            Tab.Search -> SearchScreen(vm)
+                    label = "tab",
+                ) { t ->
+                    val pages by vm.stack(t).collectAsStateWithLifecycle()
+                    val top = pages.lastOrNull()
+                    AnimatedContent(
+                        top,
+                        transitionSpec = {
+                            val forward = (targetState?.let { pages.indexOf(it) } ?: -1) > (initialState?.let { pages.indexOf(it) } ?: -1)
+                            if (forward) (slideInHorizontally(spring(stiffness = 380f, dampingRatio = 0.88f)) { it / 3 } + fadeIn()) togetherWith
+                                (scaleOut(targetScale = 0.94f) + fadeOut(tween(180)))
+                            else (scaleIn(initialScale = 0.94f) + fadeIn(tween(240))) togetherWith (slideOutHorizontally { it / 3 } + fadeOut())
+                        },
+                        contentKey = { it?.request?.let { r -> System.identityHashCode(r) } ?: -1 },
+                        label = "page",
+                    ) { page ->
+                        // Each tab and page keeps its scroll position while you're elsewhere.
+                        saveable.SaveableStateProvider(page?.let { "$t/${System.identityHashCode(it.request)}" } ?: "$t") {
+                            if (page != null) {
+                                val live = pages.firstOrNull { it.request === page.request } ?: page
+                                PageScreen(live, vm)
+                            } else when (t) {
+                                Tab.Home -> HomeScreen(vm)
+                                Tab.Explore -> ExploreScreen(vm)
+                                Tab.Radio -> RadioScreen(vm)
+                                Tab.Library -> LibraryScreen(vm)
+                                Tab.Search -> SearchScreen(vm)
+                            }
                         }
                     }
                 }
             }
-        }
 
-        // Floating glass: mini player over the tab bar (with the round Search button beside it).
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(start = 14.dp, end = 14.dp, bottom = 6.dp)) {
-            AnimatedVisibility(player.track != null, enter = slideInVertically { it } + fadeIn(), exit = slideOutVertically { it } + fadeOut()) {
-                MiniPlayer(player, haze, vm)
+            // Two floating glass pills: the mini player over the tab bar.
+            Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) {
+                AnimatedVisibility(
+                    player.track != null && !nowPlaying,
+                    enter = slideInVertically(spring(dampingRatio = 0.75f, stiffness = 380f)) { it * 2 } + fadeIn(),
+                    exit = fadeOut(tween(150)),
+                ) {
+                    CompositionLocalProvider(LocalPlayerMorph provides PlayerMorph(this@SharedTransitionLayout, this)) {
+                        Column {
+                            MiniPlayer(player, haze, vm)
+                            Spacer(Modifier.height(10.dp))
+                        }
+                    }
+                }
+                TabBar(tab, haze, vm::selectTab)
             }
-            Spacer(Modifier.height(10.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TabBar(tab, haze, vm::selectTab, Modifier.weight(1f))
-                Spacer(Modifier.width(10.dp))
-                SearchButton(tab == Tab.Search, haze) { vm.selectTab(Tab.Search) }
-            }
-        }
 
-        AnimatedVisibility(nowPlaying && player.track != null, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
-            NowPlayingScreen(vm)
+            AnimatedVisibility(nowPlaying && player.track != null, enter = fadeIn(tween(200)), exit = fadeOut(tween(220))) {
+                CompositionLocalProvider(LocalPlayerMorph provides PlayerMorph(this@SharedTransitionLayout, this)) {
+                    NowPlayingScreen(vm)
+                }
+            }
         }
     }
 }
@@ -138,7 +193,7 @@ fun YesifyApp(vm: MainViewModel) {
 @Composable
 fun Backdrop(imageUrl: String?, dim: Float = 0.6f) {
     val context = LocalContext.current
-    Crossfade(imageUrl, animationSpec = tween(800), label = "backdrop") { url ->
+    Crossfade(imageUrl, animationSpec = tween(900), label = "backdrop") { url ->
         Box(Modifier.fillMaxSize()) {
             if (url != null) {
                 val canBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
@@ -162,79 +217,102 @@ fun Backdrop(imageUrl: String?, dim: Float = 0.6f) {
     }
 }
 
-// ==================================================================== liquid glass
+// ==================================================================== glass pills
 
+/** Dark liquid glass: what scrolls under it shows through, blurred and darkened. */
 @Composable
 private fun rememberGlass(radius: Int): GlassStyle = remember(radius) {
     GlassStyle.regular.then {
         shape(RoundedCornerShape(radius.dp))
-        tint(Color.Black.copy(alpha = 0.18f))
+        tint(Color.Black.copy(alpha = 0.42f))
     }
 }
 
+private data class TabSpec(val tab: Tab, val icon: ImageVector, val label: String)
+
+private val Tabs = listOf(
+    TabSpec(Tab.Home, Icons.Rounded.Home, "Home"),
+    TabSpec(Tab.Explore, Icons.Rounded.Explore, "Explore"),
+    TabSpec(Tab.Radio, Icons.Rounded.Radio, "Radio"),
+    TabSpec(Tab.Library, Icons.Rounded.LibraryMusic, "Library"),
+    TabSpec(Tab.Search, Icons.Rounded.Search, "Search"),
+)
+
+/** Five tabs, icon over label; the selected one sits in a darker pill that slides between them. */
 @Composable
-private fun TabBar(selected: Tab, haze: HazeState, onSelect: (Tab) -> Unit, modifier: Modifier) {
-    Row(
-        modifier.height(64.dp).hazeGlass(HazeInput.Backdrop(haze), rememberGlass(32)).padding(5.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun TabBar(selected: Tab, haze: HazeState, onSelect: (Tab) -> Unit) {
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().height(66.dp).hazeGlass(HazeInput.Backdrop(haze), rememberGlass(33)).padding(5.dp),
     ) {
-        TabItem(Icons.Rounded.Home, "Home", selected == Tab.Home, Modifier.weight(1f)) { onSelect(Tab.Home) }
-        TabItem(Icons.Rounded.Explore, "Explore", selected == Tab.Explore, Modifier.weight(1f)) { onSelect(Tab.Explore) }
-        TabItem(Icons.Rounded.LibraryMusic, "Library", selected == Tab.Library, Modifier.weight(1f)) { onSelect(Tab.Library) }
+        val slot = maxWidth / Tabs.size
+        val index = Tabs.indexOfFirst { it.tab == selected }
+        val x by animateDpAsState(slot * index, spring(dampingRatio = 0.72f, stiffness = 380f), label = "tabPill")
+        Box(
+            Modifier.offset(x = x).width(slot).fillMaxHeight().clip(RoundedCornerShape(28.dp))
+                .background(Color.Black.copy(alpha = 0.38f)),
+        )
+        Row(Modifier.fillMaxSize()) {
+            Tabs.forEach { spec -> TabItem(spec, spec.tab == selected, Modifier.weight(1f)) { onSelect(spec.tab) } }
+        }
     }
 }
 
 @Composable
-private fun TabItem(icon: ImageVector, label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun TabItem(spec: TabSpec, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val tint by androidx.compose.animation.animateColorAsState(if (on) Color.White else Color.White.copy(alpha = 0.6f), tween(250), label = "tabTint")
+    // The newly selected icon gives a little hop.
+    val hop by animateFloatAsState(if (on) 1.12f else 1f, spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMedium), label = "tabHop")
     Column(
-        modifier.fillMaxHeight().clip(RoundedCornerShape(27.dp))
-            .then(if (on) Modifier.background(Color.White.copy(alpha = 0.16f)) else Modifier)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+        modifier.fillMaxHeight().bounceClick(0.82f, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, label, tint = if (on) Color.White else Color.White.copy(alpha = 0.7f), modifier = Modifier.size(25.dp))
-        Text(label, fontSize = 11.sp, fontWeight = if (on) FontWeight.ExtraBold else FontWeight.SemiBold, color = if (on) Color.White else Color.White.copy(alpha = 0.7f))
+        Icon(spec.icon, spec.label, tint = tint, modifier = Modifier.size(25.dp).graphicsLayer { scaleX = hop; scaleY = hop })
+        Text(spec.label, fontSize = 10.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold, color = tint, maxLines = 1)
     }
 }
 
-@Composable
-private fun SearchButton(on: Boolean, haze: HazeState, onClick: () -> Unit) {
-    Box(
-        Modifier.size(64.dp).hazeGlass(HazeInput.Backdrop(haze), rememberGlass(32))
-            .clip(CircleShape).then(if (on) Modifier.background(Color.White.copy(alpha = 0.16f)) else Modifier).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Icon(Icons.Rounded.Search, "Search", tint = Color.White, modifier = Modifier.size(28.dp)) }
-}
-
+/** Cover, title over artist, then play/pause and next. Tap (or swipe up) for the full player. */
 @Composable
 private fun MiniPlayer(p: PlayerUi, haze: HazeState, vm: MainViewModel) {
     val track = p.track ?: return
     Box(
-        Modifier.fillMaxWidth().height(62.dp).hazeGlass(HazeInput.Backdrop(haze), rememberGlass(31))
-            .clip(RoundedCornerShape(31.dp))
-            .clickable { vm.openNowPlaying(NowPlayingMode.Cover) }
+        Modifier.playerShared("player", bounds = true).fillMaxWidth().height(60.dp)
+            .hazeGlass(HazeInput.Backdrop(haze), rememberGlass(30))
+            .bounceClick(0.97f) { vm.openNowPlaying(NowPlayingMode.Cover) }
             .pointerInput(Unit) { detectVerticalDragGestures { _, d -> if (d < -12) vm.openNowPlaying() } },
     ) {
-        Row(Modifier.fillMaxSize().padding(start = 8.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Cover(track.imageUrl, 46.dp, 23.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(track.title, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(p.error ?: track.artist, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Glass.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.fillMaxSize().padding(start = 10.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Cover and title slide to the next song's when it changes.
+            AnimatedContent(
+                track,
+                Modifier.weight(1f),
+                transitionSpec = {
+                    (slideInVertically(spring(dampingRatio = 0.8f, stiffness = 400f)) { it / 2 } + fadeIn()) togetherWith
+                        (slideOutVertically { -it / 2 } + fadeOut()) using SizeTransform(clip = false)
+                },
+                contentKey = { it.videoId },
+                label = "miniTrack",
+            ) { t ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Cover(t.imageUrl, 42.dp, 8.dp, modifier = Modifier.playerShared("cover:" + t.videoId))
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(t.title, fontWeight = FontWeight.Bold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(p.error ?: t.artist, fontWeight = FontWeight.Medium, fontSize = 13.sp, color = Glass.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
-            Box(Modifier.size(46.dp).clip(CircleShape).clickable(onClick = vm::togglePlay), Alignment.Center) {
+            Box(Modifier.size(48.dp).bounceClick(0.8f, onClick = vm::togglePlay), Alignment.Center) {
                 if (p.isBuffering && !p.isPlaying) CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
-                else Icon(if (p.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (p.isPlaying) "Pause" else "Play", tint = Color.White, modifier = Modifier.size(32.dp))
+                else PlayPauseIcon(p.isPlaying, Color.White, Modifier.size(28.dp))
             }
-            Box(Modifier.size(46.dp).clip(CircleShape).clickable(enabled = p.hasNext, onClick = vm::next), Alignment.Center) {
-                Icon(Icons.Rounded.SkipNext, "Next", tint = if (p.hasNext) Color.White else Glass.TextDim, modifier = Modifier.size(30.dp))
+            Box(Modifier.size(48.dp).bounceClick(0.8f, enabled = p.hasNext, onClick = vm::next), Alignment.Center) {
+                Icon(Icons.Rounded.FastForward, "Next", tint = if (p.hasNext) Color.White else Glass.TextDim, modifier = Modifier.size(34.dp))
             }
-        }
-        // How far into the song, as a hairline along the bottom.
-        val f = if (p.durationMs > 0) (p.positionMs.toFloat() / p.durationMs).coerceIn(0f, 1f) else 0f
-        Box(Modifier.align(Alignment.BottomStart).padding(horizontal = 26.dp).fillMaxWidth().height(2.dp)) {
-            Box(Modifier.fillMaxWidth(f).fillMaxHeight().clip(CircleShape).background(Color.White.copy(alpha = 0.7f)))
         }
     }
 }
+
+@Suppress("unused")
+private val keepCircle = CircleShape

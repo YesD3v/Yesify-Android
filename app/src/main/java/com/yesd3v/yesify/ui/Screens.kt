@@ -1,5 +1,12 @@
 package com.yesd3v.yesify.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +30,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -55,6 +63,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -195,22 +204,25 @@ fun LibraryScreen(vm: MainViewModel) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                 listOf(null to "All", ItemKind.Playlist to "Playlists", ItemKind.Album to "Albums", ItemKind.Artist to "Artists").forEach { (k, label) ->
-                    Text(label, fontWeight = FontWeight.Bold, color = if (filter == k) Color.Black else Color.White,
-                        modifier = Modifier.clip(RoundedCornerShape(18.dp)).then(if (filter == k) Modifier.background(Color.White) else Modifier.glass(18.dp))
-                            .clickable { filter = k }.padding(horizontal = 14.dp, vertical = 8.dp))
+                    val on = filter == k
+                    val bg by animateColorAsState(if (on) Color.White else Glass.Fill, label = "chip")
+                    val fg by animateColorAsState(if (on) Color.Black else Color.White, label = "chipText")
+                    Text(label, fontWeight = FontWeight.Bold, color = fg,
+                        modifier = Modifier.bounceClick(0.9f) { filter = k }.clip(RoundedCornerShape(18.dp)).background(bg)
+                            .then(if (on) Modifier else Modifier.glass(18.dp)).padding(horizontal = 14.dp, vertical = 8.dp))
                 }
             }
         }
         if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Message("Albums, playlists and artists you save show up here. Tap + on their page to save one.")
         }
-        items(shown, key = { "l:" + it.key }) { item -> Tile(item, 156.dp) { vm.openItem(item) } }
+        gridItemsIndexed(shown, key = { _, it -> "l:" + it.key }) { i, item -> Tile(item, 156.dp, i) { vm.openItem(item) } }
     }
 }
 
 @Composable
 private fun LibraryRow(title: String, subtitle: String, cover: @Composable () -> Unit, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().glass(18.dp).clickable(onClick = onClick).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.riseIn().fillMaxWidth().bounceClick(0.97f, onClick = onClick).glass(18.dp).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
         cover()
         Spacer(Modifier.width(14.dp))
         Column {
@@ -278,8 +290,8 @@ fun SearchScreen(vm: MainViewModel) {
             else -> {
                 if (r.songs.isNotEmpty()) {
                     item { SectionHeader("Songs") }
-                    itemsIndexed(r.songs.take(8), key = { _, t -> "s:" + t.videoId }) { _, t ->
-                        SongRow(t, onClick = { vm.playSong(t) }, menu = menu, active = t.videoId == player.track?.videoId)
+                    itemsIndexed(r.songs.take(8), key = { _, t -> "s:" + t.videoId }) { i, t ->
+                        SongRow(t, onClick = { vm.playSong(t) }, menu = menu, active = t.videoId == player.track?.videoId, index = i)
                     }
                 }
                 fun row(title: String, list: List<HomeItem>) {
@@ -287,7 +299,7 @@ fun SearchScreen(vm: MainViewModel) {
                     item(key = "r:$title") {
                         SectionHeader(title)
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            items(list, key = { it.key }) { Tile(it, 140.dp) { vm.openItem(it) } }
+                            itemsIndexed(list, key = { _, it -> it.key }) { i, it -> Tile(it, 140.dp, i) { vm.openItem(it) } }
                         }
                     }
                 }
@@ -315,9 +327,9 @@ private fun CategoryGrid(items: List<HomeItem>, onItem: (HomeItem) -> Unit) {
                 pair.forEach { item ->
                     val c = item.color?.let { Color(it.toInt()) } ?: Color(0xFF555566)
                     Box(
-                        Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(14.dp))
+                        Modifier.weight(1f).riseIn().bounceClick(0.94f) { onItem(item) }.height(84.dp).clip(RoundedCornerShape(14.dp))
                             .background(Brush.linearGradient(listOf(c.copy(alpha = 0.85f), c.copy(alpha = 0.35f))))
-                            .clickable { onItem(item) }.padding(12.dp),
+                            .padding(12.dp),
                         contentAlignment = Alignment.BottomStart,
                     ) { Text(item.title, fontWeight = FontWeight.Black, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 }
@@ -349,7 +361,7 @@ fun PageScreen(state: PageState, vm: MainViewModel) {
                         val songs = if (page.kind == ItemKind.Artist) page.songs.take(10) else page.songs
                         itemsIndexed(songs, key = { i, t -> "p:$i:${t.videoId}" }) { i, t ->
                             SongRow(t, onClick = { vm.play(page.songs, i) }, menu = menu, active = t.videoId == player.track?.videoId,
-                                number = if (page.kind == ItemKind.Album) i + 1 else null, showCover = page.kind != ItemKind.Album)
+                                number = if (page.kind == ItemKind.Album) i + 1 else null, showCover = page.kind != ItemKind.Album, index = i)
                         }
                     } else if (page.sections.isEmpty()) item { Message(if (r.liked) "Songs you like show up here. Tap ♡ on a song to add it." else "Nothing here.") }
                     if (page.description.isNotEmpty() && page.kind == ItemKind.Artist) item {
@@ -364,7 +376,7 @@ fun PageScreen(state: PageState, vm: MainViewModel) {
             }
         }
         // Back, floating over the header.
-        Box(Modifier.statusBarsPadding().padding(8.dp).size(42.dp).glass(21.dp, strong = true).clickable { vm.back() }, Alignment.Center) {
+        Box(Modifier.statusBarsPadding().padding(8.dp).size(42.dp).bounceClick { vm.back() }.glass(21.dp, strong = true), Alignment.Center) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
         }
     }
@@ -386,17 +398,21 @@ private fun PageHeader(r: PageRequest, page: MusicPage?, isSaved: Boolean, vm: M
                 PillButton("Shuffle", Icons.Rounded.Shuffle, false, Modifier.weight(1f)) { vm.play(songs, shuffle = true) }
             }
             if (page?.radioVideoId != null || page?.radioPlaylistId != null) {
-                Box(Modifier.size(46.dp).glass(23.dp, strong = true).clickable { vm.playPageRadio(page!!) }, Alignment.Center) { Icon(Icons.Rounded.Radio, "Radio", tint = Color.White) }
+                Box(Modifier.size(46.dp).bounceClick { vm.playPageRadio(page!!) }.glass(23.dp, strong = true), Alignment.Center) { Icon(Icons.Rounded.Radio, "Radio", tint = Color.White) }
             }
             if (canSave) {
-                Box(Modifier.size(46.dp).glass(23.dp, strong = true).clickable { vm.toggleSave(page!!) }, Alignment.Center) {
-                    Icon(if (isSaved) Icons.Rounded.Check else Icons.Rounded.Add, if (isSaved) "Saved" else "Save to library", tint = Color.White)
+                Box(Modifier.size(46.dp).bounceClick { vm.toggleSave(page!!) }.glass(23.dp, strong = true), Alignment.Center) {
+                    AnimatedContent(isSaved, transitionSpec = {
+                        (scaleIn(bouncy()) + fadeIn()) togetherWith (scaleOut() + fadeOut())
+                    }, label = "saved") { on ->
+                        Icon(if (on) Icons.Rounded.Check else Icons.Rounded.Add, if (on) "Saved" else "Save to library", tint = Color.White)
+                    }
                 }
             }
         }
     }
 
-    if ((page?.kind ?: r.kind) == ItemKind.Artist) {
+    if ((page?.kind ?: r.kind) == ItemKind.Artist) Column(Modifier.riseIn()) {
         // Artists: their photo edge to edge with the name over it.
         Box(Modifier.fillMaxWidth().aspectRatio(1.05f)) {
             if (image != null) AsyncImage(ImageRequest.Builder(LocalContext.current).data(image).build(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -407,10 +423,7 @@ private fun PageHeader(r: PageRequest, page: MusicPage?, isSaved: Boolean, vm: M
             }
         }
         Buttons()
-        return
-    }
-
-    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    } else Column(Modifier.riseIn().fillMaxWidth().statusBarsPadding().padding(top = 52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         if (r.liked) LikedCover(240.dp) else Cover(image, 240.dp, 16.dp)
         Spacer(Modifier.height(18.dp))
         Text(title, fontWeight = FontWeight.Black, fontSize = 24.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp))
@@ -419,5 +432,73 @@ private fun PageHeader(r: PageRequest, page: MusicPage?, isSaved: Boolean, vm: M
         Buttons()
         if (page != null && page.description.isNotEmpty()) Text(page.description, style = MaterialTheme.typography.bodySmall, color = Glass.TextDim,
             maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp))
+    }
+}
+
+// ==================================================================== Radio
+
+/**
+ * Radio: endless stations. Your Station (from what you play most), one from each song you've played
+ * lately, your top artists' Mixes, and genre and mood stations.
+ */
+@Composable
+fun RadioScreen(vm: MainViewModel) {
+    val radio by vm.radio.collectAsStateWithLifecycle()
+    val search by vm.search.collectAsStateWithLifecycle()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChrome)) {
+        item { LargeTitle("Radio", Modifier.statusBarsPadding()) }
+        item {
+            // Your Station: a big card, blurred from the cover of the song it starts from.
+            val seed = radio.seed
+            Box(
+                Modifier.riseIn().padding(horizontal = 16.dp).fillMaxWidth().height(200.dp)
+                    .bounceClick(0.97f) { vm.playYourStation() }.clip(RoundedCornerShape(22.dp)),
+            ) {
+                if (seed?.imageUrl != null) AsyncImage(
+                    ImageRequest.Builder(LocalContext.current).data(seed.imageUrl).size(96).build(), null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().then(if (android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur(24.dp) else Modifier),
+                )
+                else Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF5B0F3F), Color(0xFF2A1260)))))
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.1f), Color.Black.copy(alpha = 0.65f)))))
+                Column(Modifier.align(Alignment.BottomStart).padding(20.dp).padding(end = 70.dp)) {
+                    Text("Your Station", fontWeight = FontWeight.Black, fontSize = 30.sp)
+                    Text(
+                        if (seed != null) "Endless music like ${seed.primaryArtist} and more" else "Endless music from today's trending songs",
+                        fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.8f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(Modifier.align(Alignment.BottomEnd).padding(18.dp).size(54.dp).clip(CircleShape).background(Color.White), Alignment.Center) {
+                    if (radio.starting) CircularProgressIndicator(color = Color.Black, strokeWidth = 2.5.dp, modifier = Modifier.size(24.dp))
+                    else Icon(Icons.Rounded.PlayArrow, "Play Your Station", tint = Color.Black, modifier = Modifier.size(32.dp))
+                }
+            }
+        }
+        if (radio.songs.isNotEmpty()) item {
+            Column(Modifier.riseIn()) {
+                SectionHeader("Stations from songs you played")
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    itemsIndexed(radio.songs, key = { _, t -> "rs:" + t.videoId }) { i, t ->
+                        Tile(HomeItem(ItemKind.Mix, "Radio", "${t.title} · ${t.primaryArtist}", imageUrl = t.imageUrl), 140.dp, i) { vm.startRadio(t) }
+                    }
+                }
+            }
+        }
+        if (radio.artists.isNotEmpty()) item {
+            Column(Modifier.riseIn()) {
+                SectionHeader("Artist stations", "Their Mix: their songs and artists like them")
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    itemsIndexed(radio.artists, key = { _, a -> "ra:" + a.key }) { i, a ->
+                        Tile(a.copy(subtitle = "${a.title} Mix"), 130.dp, i) { vm.startArtistRadio(a) }
+                    }
+                }
+            }
+        }
+        items(search.browse, key = { "rg:" + it.title }) { s ->
+            Column(Modifier.riseIn()) {
+                SectionHeader(if (s.title.startsWith("Genres")) "Genre stations" else "Mood stations")
+                ChipGrid(s.items) { vm.openItem(it) }
+            }
+        }
     }
 }

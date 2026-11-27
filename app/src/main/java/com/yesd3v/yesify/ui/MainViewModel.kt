@@ -32,7 +32,15 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Calendar
 
-enum class Tab { Home, Explore, Library, Search }
+enum class Tab { Home, Explore, Radio, Library, Search }
+
+data class RadioUi(
+    /** The song Your Station starts from. */
+    val seed: Track? = null,
+    val songs: List<Track> = emptyList(),
+    val artists: List<HomeItem> = emptyList(),
+    val starting: Boolean = false,
+)
 
 /** What a page shows: an album, artist, playlist, genre, a mix, Liked Songs... */
 data class PageRequest(
@@ -118,7 +126,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_tab.value == t) stacks.getValue(t).value = emptyList()
         _tab.value = t
         if (t == Tab.Explore && _explore.value.isEmpty()) loadExplore()
-        if (t == Tab.Search && _search.value.browse.isEmpty()) loadBrowse()
+        if ((t == Tab.Search || t == Tab.Radio) && _search.value.browse.isEmpty()) loadBrowse()
+        if (t == Tab.Radio) loadRadio()
     }
 
     /** Back: closes Now Playing, then a page, then goes Home. False when there's nowhere to go back to. */
@@ -349,6 +358,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val c = controller ?: return
         if (c.mediaItemCount == 0) return play(listOf(track))
         c.addMediaItem(PlaybackService.mediaItem(track))
+    }
+
+    // ---------------------------------------------------------------- Radio
+
+    private val _radio = MutableStateFlow(RadioUi())
+    val radio: StateFlow<RadioUi> = _radio
+
+    /** Stations from what you play: the songs themselves right away, your top artists once found. */
+    private fun loadRadio() {
+        val seeds = (library.topTracks(max = 5) + library.liked.value.take(5)).distinctBy { it.videoId }
+        _radio.value = _radio.value.copy(seed = _radio.value.seed?.takeIf { s -> seeds.any { it.videoId == s.videoId } } ?: seeds.randomOrNull(),
+            songs = library.recentTracks(12))
+        // Reuse Home's artists when it has them; otherwise look them up.
+        val known = _home.value.sections.firstOrNull { it.title == "Your top artists" }?.items
+        if (known != null) { _radio.value = _radio.value.copy(artists = known); return }
+        if (_radio.value.artists.isNotEmpty()) return
+        viewModelScope.launch {
+            val found = coroutineScope {
+                library.topArtists(max = 8).map { (name, _) -> async { runCatching { music.findArtist(name) }.getOrNull() } }.awaitAll()
+            }.filterNotNull().distinctBy { it.id }
+            _radio.value = _radio.value.copy(artists = found)
+        }
+    }
+
+    /** Your Station: the radio of one of your most-played songs, or of today's top trending song. */
+    fun playYourStation() = viewModelScope.launch {
+        if (_radio.value.starting) return@launch
+        _radio.value = _radio.value.copy(starting = true)
+        try {
+            val seed = _radio.value.seed
+                ?: music.explore().firstOrNull { s -> s.items.any { it.kind == ItemKind.Track } }
+                    ?.items?.firstOrNull { it.kind == ItemKind.Track }?.let { it.tracks?.getOrNull(it.index) }
+            if (seed != null) runCatching { music.radio(seed.videoId) }.getOrNull()?.let { play(it) }
+        } finally {
+            _radio.value = _radio.value.copy(starting = false)
+        }
+    }
+
+    /** An artist's Mix: their songs and artists like them, as YouTube Music builds it. */
+    fun startArtistRadio(artist: HomeItem) = viewModelScope.launch {
+        val id = artist.id ?: return@launch
+        val page = runCatching { music.artist(id) }.getOrNull() ?: return@launch
+        val songs = runCatching { music.radio(page.radioVideoId, page.radioPlaylistId) }.getOrNull()
+        if (!songs.isNullOrEmpty()) play(songs) else if (page.songs.isNotEmpty()) play(page.songs, shuffle = true)
     }
 
     fun startRadio(track: Track) = viewModelScope.launch {

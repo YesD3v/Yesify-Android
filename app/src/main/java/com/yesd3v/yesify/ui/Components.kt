@@ -1,6 +1,15 @@
 package com.yesd3v.yesify.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.material3.ripple
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -19,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -112,6 +122,11 @@ fun SectionHeader(title: String, subtitle: String = "", onMore: (() -> Unit)? = 
 /** A row of tiles, songs as a short list, or genres as chips: whatever the section is. */
 @Composable
 fun SectionView(section: HomeSection, onItem: (HomeItem) -> Unit, onMore: () -> Unit, songMenu: SongMenuActions? = null, playingId: String? = null) {
+    Column(Modifier.riseIn()) { SectionBody(section, onItem, onMore, songMenu, playingId) }
+}
+
+@Composable
+private fun SectionBody(section: HomeSection, onItem: (HomeItem) -> Unit, onMore: () -> Unit, songMenu: SongMenuActions?, playingId: String?) {
     SectionHeader(section.title, section.subtitle, if (section.moreId != null) onMore else null)
     when {
         section.asChips -> ChipGrid(section.items, onItem)
@@ -130,15 +145,15 @@ fun SectionView(section: HomeSection, onItem: (HomeItem) -> Unit, onMore: () -> 
             }
         }
         else -> LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(section.items, key = { it.key }) { Tile(it) { onItem(it) } }
+            itemsIndexed(section.items, key = { _, it -> it.key }) { i, it -> Tile(it, index = i) { onItem(it) } }
         }
     }
 }
 
 @Composable
-fun Tile(item: HomeItem, size: Dp = 156.dp, onClick: () -> Unit) {
+fun Tile(item: HomeItem, size: Dp = 156.dp, index: Int = 0, onClick: () -> Unit) {
     val round = item.kind == ItemKind.Artist
-    Column(Modifier.width(size).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
+    Column(Modifier.riseIn(index).width(size).bounceClick(0.94f, onClick = onClick)) {
         Box {
             Cover(item.imageUrl, size, shape = if (round) CircleShape else RoundedCornerShape(12.dp),
                 placeholder = when (item.kind) { ItemKind.Artist -> Icons.Rounded.Person; ItemKind.Album -> Icons.Rounded.Album; else -> Icons.Rounded.MusicNote })
@@ -178,7 +193,7 @@ fun ChipGrid(items: List<HomeItem>, onItem: (HomeItem) -> Unit) {
 fun Chip(item: HomeItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val stripe = item.color?.let { Color(it.toInt()) } ?: Color.White
     Row(
-        modifier.width(170.dp).height(54.dp).glass(14.dp).clickable(onClick = onClick),
+        modifier.width(170.dp).height(54.dp).bounceClick(0.93f, onClick = onClick).glass(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(6.dp).fillMaxHeight().background(stripe))
@@ -207,13 +222,16 @@ fun SongRow(
     number: Int? = null,
     showCover: Boolean = true,
     dim: Boolean = false,
+    index: Int = 0,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val source = remember { MutableInteractionSource() }
+    val highlight by animateColorAsState(if (active) Glass.FillStrong else Color.Transparent, tween(400), label = "rowActive")
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 4.dp).clip(RoundedCornerShape(12.dp))
-            .then(if (active) Modifier.background(Glass.FillStrong) else Modifier)
-            .combinedClickable(onClick = onClick, onLongClick = { if (menu != null) menuOpen = true })
+        Modifier.riseIn(index).pressScale(source).fillMaxWidth().padding(horizontal = 4.dp).clip(RoundedCornerShape(12.dp))
+            .background(highlight)
+            .combinedClickable(interactionSource = source, indication = ripple(), onClick = onClick, onLongClick = { if (menu != null) menuOpen = true })
             .padding(start = 12.dp, top = 7.dp, bottom = 7.dp, end = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -229,9 +247,11 @@ fun SongRow(
         }
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (active && number == null) {
-                    Icon(Icons.Rounded.GraphicEq, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
+                AnimatedVisibility(active && number == null, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
+                    Row {
+                        Icon(Icons.Rounded.GraphicEq, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                    }
                 }
                 Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = if (dim) Glass.TextDim else Color.White, modifier = Modifier.weight(1f, fill = false))
@@ -281,9 +301,9 @@ fun ExplicitBadge() {
 @Composable
 fun PillButton(label: String, icon: ImageVector, primary: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        modifier.height(46.dp).clip(RoundedCornerShape(23.dp))
+        modifier.height(46.dp).bounceClick(0.93f, onClick = onClick).clip(RoundedCornerShape(23.dp))
             .then(if (primary) Modifier.background(Color.White) else Modifier.glass(23.dp, strong = true))
-            .clickable(onClick = onClick).padding(horizontal = 20.dp),
+            .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
