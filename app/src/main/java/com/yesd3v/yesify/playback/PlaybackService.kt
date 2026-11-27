@@ -3,6 +3,7 @@ package com.yesd3v.yesify.playback
 import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.AudioAttributes
@@ -133,8 +134,27 @@ class PlaybackService : MediaSessionService() {
                     .setDurationMs(track.durationMs.takeIf { it > 0 })
                     .setIsPlayable(true)
                     .setIsBrowsable(false)
+                    .setExtras(Bundle().apply { putString(EXTRA_TRACK, track.toJson().toString()) })
                     .build()
             )
             .build()
+
+        private const val EXTRA_TRACK = "yesify.track"
+
+        /** The song behind a queue item (all of it: ids for its artist and album pages too). */
+        fun trackOf(item: MediaItem): Track {
+            item.mediaMetadata.extras?.getString(EXTRA_TRACK)?.let { json ->
+                runCatching { return Track.fromJson(org.json.JSONObject(json)) }
+            }
+            val md = item.mediaMetadata
+            return Track(
+                videoId = item.mediaId,
+                title = md.title?.toString().orEmpty(),
+                artist = md.artist?.toString().orEmpty(),
+                album = md.albumTitle?.toString().orEmpty(),
+                durationMs = md.durationMs ?: 0,
+                imageUrl = md.artworkUri?.toString(),
+            )
+        }
     }
 }

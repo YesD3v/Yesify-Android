@@ -1,0 +1,304 @@
+package com.yesd3v.yesify.ui
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
+import com.yesd3v.yesify.data.HomeItem
+import com.yesd3v.yesify.data.HomeSection
+import com.yesd3v.yesify.data.ItemKind
+import com.yesd3v.yesify.data.Track
+
+/** Room left under scrolling content for the floating mini player and tab bar. */
+val BottomChrome = 168.dp
+
+@Composable
+fun Cover(url: String?, size: Dp, radius: Dp = 10.dp, shape: Shape = RoundedCornerShape(radius), modifier: Modifier = Modifier, placeholder: ImageVector = Icons.Rounded.MusicNote) {
+    Box(modifier.size(size).clip(shape).background(Glass.FillStrong), contentAlignment = Alignment.Center) {
+        if (url == null) Icon(placeholder, null, tint = Glass.TextDim, modifier = Modifier.size(size / 2.6f))
+        else AsyncImage(
+            model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(true).build(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/** A big page title ("Home", "Library"), Apple Music style. */
+@Composable
+fun LargeTitle(text: String, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
+    Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, style = MaterialTheme.typography.displaySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        trailing()
+    }
+}
+
+@Composable
+fun SectionHeader(title: String, subtitle: String = "", onMore: (() -> Unit)? = null) {
+    Row(
+        Modifier.fillMaxWidth().then(if (onMore != null) Modifier.clickable(onClick = onMore) else Modifier)
+            .padding(start = 20.dp, end = 12.dp, top = 22.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                if (onMore != null) Icon(Icons.Rounded.ChevronRight, "See all", tint = Glass.TextDim)
+            }
+            if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Glass.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** A row of tiles, songs as a short list, or genres as chips: whatever the section is. */
+@Composable
+fun SectionView(section: HomeSection, onItem: (HomeItem) -> Unit, onMore: () -> Unit, songMenu: SongMenuActions? = null, playingId: String? = null) {
+    SectionHeader(section.title, section.subtitle, if (section.moreId != null) onMore else null)
+    when {
+        section.asChips -> ChipGrid(section.items, onItem)
+        section.asList -> {
+            // Songs four to a column, swiped sideways, like Apple Music's song shelves.
+            val columns = section.items.chunked(4)
+            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp)) {
+                items(columns) { col ->
+                    Column(Modifier.width(320.dp)) {
+                        col.forEach { item ->
+                            val t = item.tracks?.getOrNull(item.index)
+                            if (t != null) SongRow(t, onClick = { onItem(item) }, menu = songMenu, active = t.videoId == playingId)
+                        }
+                    }
+                }
+            }
+        }
+        else -> LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            items(section.items, key = { it.key }) { Tile(it) { onItem(it) } }
+        }
+    }
+}
+
+@Composable
+fun Tile(item: HomeItem, size: Dp = 156.dp, onClick: () -> Unit) {
+    val round = item.kind == ItemKind.Artist
+    Column(Modifier.width(size).clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)) {
+        Box {
+            Cover(item.imageUrl, size, shape = if (round) CircleShape else RoundedCornerShape(12.dp),
+                placeholder = when (item.kind) { ItemKind.Artist -> Icons.Rounded.Person; ItemKind.Album -> Icons.Rounded.Album; else -> Icons.Rounded.MusicNote })
+            if (item.kind == ItemKind.Mix) MixBadge(item.title, Modifier.align(Alignment.BottomStart))
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            textAlign = if (round) TextAlign.Center else TextAlign.Start, modifier = Modifier.fillMaxWidth())
+        if (item.subtitle.isNotEmpty()) Text(item.subtitle, style = MaterialTheme.typography.bodySmall, color = Glass.TextDim, maxLines = if (round) 1 else 2,
+            overflow = TextOverflow.Ellipsis, textAlign = if (round) TextAlign.Center else TextAlign.Start, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+/** The mix's name over the bottom of its cover, on a dark fade. */
+@Composable
+private fun MixBadge(title: String, modifier: Modifier) {
+    Box(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp))
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f))))
+            .padding(start = 10.dp, end = 10.dp, top = 24.dp, bottom = 8.dp),
+    ) { Text(title, fontWeight = FontWeight.Black, fontSize = 18.sp, color = Color.White, maxLines = 1) }
+}
+
+@Composable
+fun ChipGrid(items: List<HomeItem>, onItem: (HomeItem) -> Unit) {
+    // Two rows that scroll sideways: genres and moods with their colour stripe.
+    val rows = items.chunked((items.size + 1) / 2).let { if (it.size == 1) it else it.take(2) }
+    val cols = (0 until (rows.maxOfOrNull { it.size } ?: 0)).map { c -> rows.mapNotNull { it.getOrNull(c) } }
+    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(cols) { col ->
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { col.forEach { Chip(it) { onItem(it) } } }
+        }
+    }
+}
+
+@Composable
+fun Chip(item: HomeItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val stripe = item.color?.let { Color(it.toInt()) } ?: Color.White
+    Row(
+        modifier.width(170.dp).height(54.dp).glass(14.dp).clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(6.dp).fillMaxHeight().background(stripe))
+        Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp))
+    }
+}
+
+/** What a song's "…" menu can do. */
+class SongMenuActions(
+    val playNext: (Track) -> Unit,
+    val addToQueue: (Track) -> Unit,
+    val startRadio: (Track) -> Unit,
+    val toggleLike: (Track) -> Unit,
+    val isLiked: (Track) -> Boolean,
+    val goToArtist: (Track) -> Unit,
+    val goToAlbum: (Track) -> Unit,
+)
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun SongRow(
+    track: Track,
+    onClick: () -> Unit,
+    menu: SongMenuActions?,
+    active: Boolean = false,
+    number: Int? = null,
+    showCover: Boolean = true,
+    dim: Boolean = false,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp).clip(RoundedCornerShape(12.dp))
+            .then(if (active) Modifier.background(Glass.FillStrong) else Modifier)
+            .combinedClickable(onClick = onClick, onLongClick = { if (menu != null) menuOpen = true })
+            .padding(start = 12.dp, top = 7.dp, bottom = 7.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (number != null) {
+            Box(Modifier.width(30.dp), contentAlignment = Alignment.CenterStart) {
+                if (active) Icon(Icons.Rounded.GraphicEq, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                else Text("$number", color = Glass.TextDim, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        if (showCover) {
+            Cover(track.imageUrl, 48.dp, 8.dp)
+            Spacer(Modifier.width(12.dp))
+        }
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (active && number == null) {
+                    Icon(Icons.Rounded.GraphicEq, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                }
+                Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (dim) Glass.TextDim else Color.White, modifier = Modifier.weight(1f, fill = false))
+                if (track.explicit) {
+                    Spacer(Modifier.width(6.dp))
+                    ExplicitBadge()
+                }
+            }
+            val sub = listOf(track.artist, formatTime(track.durationMs).takeIf { track.durationMs > 0 && number != null })
+                .filter { !it.isNullOrEmpty() }.joinToString(" · ")
+            if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodyMedium, color = Glass.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        trailing?.invoke()
+        if (menu != null) Box {
+            IconButton(onClick = { menuOpen = true }) { Icon(Icons.Rounded.MoreHoriz, "More", tint = Glass.TextDim) }
+            SongMenu(track, menu, menuOpen) { menuOpen = false }
+        }
+    }
+}
+
+@Composable
+fun SongMenu(track: Track, menu: SongMenuActions, open: Boolean, onDismiss: () -> Unit) {
+    DropdownMenu(open, onDismissRequest = onDismiss, containerColor = Color(0xF0202028), shape = RoundedCornerShape(16.dp)) {
+        @Composable
+        fun item(label: String, icon: ImageVector, action: () -> Unit) = DropdownMenuItem(
+            text = { Text(label, fontWeight = FontWeight.SemiBold) },
+            leadingIcon = { Icon(icon, null, tint = Color.White) },
+            onClick = { onDismiss(); action() },
+        )
+        item("Play next", Icons.AutoMirrored.Rounded.QueueMusic) { menu.playNext(track) }
+        item("Add to queue", Icons.AutoMirrored.Rounded.PlaylistAdd) { menu.addToQueue(track) }
+        item("Start radio", Icons.Rounded.Radio) { menu.startRadio(track) }
+        val liked = menu.isLiked(track)
+        item(if (liked) "Remove from Liked Songs" else "Add to Liked Songs", if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder) { menu.toggleLike(track) }
+        if (track.artist.isNotEmpty()) item("Go to artist", Icons.Rounded.Person) { menu.goToArtist(track) }
+        if (track.albumId != null) item("Go to album", Icons.Rounded.Album) { menu.goToAlbum(track) }
+    }
+}
+
+@Composable
+fun ExplicitBadge() {
+    Text("E", fontSize = 10.sp, fontWeight = FontWeight.Black, color = Color.Black,
+        modifier = Modifier.clip(RoundedCornerShape(3.dp)).background(Glass.TextDim).padding(horizontal = 4.dp))
+}
+
+/** A white pill (Play) or a glass one (Shuffle) for page headers. */
+@Composable
+fun PillButton(label: String, icon: ImageVector, primary: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.height(46.dp).clip(RoundedCornerShape(23.dp))
+            .then(if (primary) Modifier.background(Color.White) else Modifier.glass(23.dp, strong = true))
+            .clickable(onClick = onClick).padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(icon, null, tint = if (primary) Color.Black else Color.White, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = if (primary) Color.Black else Color.White)
+    }
+}
+
+@Composable
+fun Message(text: String, modifier: Modifier = Modifier) {
+    Text(text, style = MaterialTheme.typography.titleMedium, color = Glass.TextDim, textAlign = TextAlign.Center, modifier = modifier.padding(28.dp))
+}
+
+fun formatTime(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}

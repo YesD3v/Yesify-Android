@@ -62,6 +62,9 @@ dependencies {
     implementation(libs.coil.okhttp)
     implementation(libs.okhttp)
     implementation(libs.newpipe.extractor)
+    implementation(libs.haze)
+    implementation(libs.haze.glass)
+    implementation(libs.haze.blur)
 
     testImplementation(libs.junit)
     testImplementation(libs.json) // org.json is only stubs in local unit tests

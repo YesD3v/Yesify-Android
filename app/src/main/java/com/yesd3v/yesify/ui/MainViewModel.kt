@@ -8,116 +8,363 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.yesd3v.yesify.data.HomeItem
+import com.yesd3v.yesify.data.HomeSection
+import com.yesd3v.yesify.data.ItemKind
+import com.yesd3v.yesify.data.Library
+import com.yesd3v.yesify.data.LyricLine
+import com.yesd3v.yesify.data.Lyrics
+import com.yesd3v.yesify.data.MusicPage
+import com.yesd3v.yesify.data.SearchResults
 import com.yesd3v.yesify.data.Track
 import com.yesd3v.yesify.data.YouTubeMusic
 import com.yesd3v.yesify.playback.PlaybackService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Calendar
 
-data class QueueEntry(val index: Int, val videoId: String, val title: String, val artist: String, val imageUrl: String?)
+enum class Tab { Home, Explore, Library, Search }
+
+/** What a page shows: an album, artist, playlist, genre, a mix, Liked Songs... */
+data class PageRequest(
+    val kind: ItemKind,
+    val id: String?,
+    val title: String,
+    val params: String? = null,
+    val imageUrl: String? = null,
+    val subtitle: String = "",
+    /** A mix or Liked Songs: its songs are already known. */
+    val tracks: List<Track>? = null,
+    /** Liked Songs: kept in sync with the library. */
+    val liked: Boolean = false,
+)
+
+data class PageState(val request: PageRequest, val page: MusicPage? = null, val error: String? = null) {
+    val loading get() = page == null && error == null
+}
+
+data class QueueEntry(val index: Int, val track: Track)
+
+enum class Repeat { Off, All, One }
 
 data class PlayerUi(
-    val title: String = "",
-    val artist: String = "",
-    val imageUrl: String? = null,
+    val track: Track? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val positionMs: Long = 0,
     val durationMs: Long = 0,
-    val hasPrevious: Boolean = false,
     val hasNext: Boolean = false,
     val queue: List<QueueEntry> = emptyList(),
     val currentIndex: Int = -1,
+    val shuffle: Boolean = false,
+    val repeat: Repeat = Repeat.Off,
     val error: String? = null,
-) {
-    val hasTrack get() = currentIndex >= 0
-}
+)
+
+data class HomeUi(
+    val greeting: String = "",
+    val sections: List<HomeSection> = emptyList(),
+    val building: Boolean = false,
+    val stats: Library.Stats? = null,
+    val message: String? = null,
+)
 
 data class SearchUi(
     val query: String = "",
     val loading: Boolean = false,
-    val results: List<Track> = emptyList(),
+    val results: SearchResults? = null,
     val error: String? = null,
+    val browse: List<HomeSection> = emptyList(),
 )
+
+data class LyricsUi(val videoId: String? = null, val loading: Boolean = false, val lines: List<LyricLine> = emptyList()) {
+    val synced get() = lines.any { it.timeMs != null }
+}
+
+enum class NowPlayingMode { Cover, Lyrics, Queue }
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val music = YouTubeMusic()
+    private val lyricsService = Lyrics()
+    val library = Library(app.filesDir)
     private var controller: MediaController? = null
-    private var searchJob: Job? = null
 
-    private val _search = MutableStateFlow(SearchUi())
-    val search: StateFlow<SearchUi> = _search
+    // ---------------------------------------------------------------- navigation
 
-    private val _player = MutableStateFlow(PlayerUi())
-    val player: StateFlow<PlayerUi> = _player
+    private val _tab = MutableStateFlow(Tab.Home)
+    val tab: StateFlow<Tab> = _tab
 
-    init {
+    private val stacks = Tab.entries.associateWith { MutableStateFlow<List<PageState>>(emptyList()) }
+    fun stack(tab: Tab): StateFlow<List<PageState>> = stacks.getValue(tab)
+
+    private val _nowPlaying = MutableStateFlow(false)
+    val nowPlaying: StateFlow<Boolean> = _nowPlaying
+
+    private val _npMode = MutableStateFlow(NowPlayingMode.Cover)
+    val npMode: StateFlow<NowPlayingMode> = _npMode
+
+    /** Same tab again goes back to its top, like Apple Music. */
+    fun selectTab(t: Tab) {
+        if (_tab.value == t) stacks.getValue(t).value = emptyList()
+        _tab.value = t
+        if (t == Tab.Explore && _explore.value.isEmpty()) loadExplore()
+        if (t == Tab.Search && _search.value.browse.isEmpty()) loadBrowse()
+    }
+
+    /** Back: closes Now Playing, then a page, then goes Home. False when there's nowhere to go back to. */
+    fun back(): Boolean {
+        if (_nowPlaying.value) { _nowPlaying.value = false; return true }
+        val s = stacks.getValue(_tab.value)
+        if (s.value.isNotEmpty()) { s.value = s.value.dropLast(1); return true }
+        if (_tab.value != Tab.Home) { _tab.value = Tab.Home; return true }
+        return false
+    }
+
+    fun openNowPlaying(mode: NowPlayingMode? = null) {
+        mode?.let { _npMode.value = it }
+        _nowPlaying.value = true
+    }
+
+    fun closeNowPlaying() { _nowPlaying.value = false }
+
+    fun setNpMode(mode: NowPlayingMode) {
+        _npMode.value = if (_npMode.value == mode) NowPlayingMode.Cover else mode
+    }
+
+    fun open(request: PageRequest) {
+        _nowPlaying.value = false
+        val s = stacks.getValue(_tab.value)
+        val state = PageState(request)
+        s.value = s.value + state
+        if (request.tracks != null) {
+            setPage(request, MusicPage(request.kind, request.id, request.title, request.subtitle, imageUrl = request.imageUrl, songs = request.tracks))
+            return
+        }
         viewModelScope.launch {
-            val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
-            val c = MediaController.Builder(app, token).buildAsync().await()
-            controller = c
-            c.addListener(object : Player.Listener {
-                override fun onEvents(player: Player, events: Player.Events) = refresh()
-            })
-            refresh()
-            // The seek bar's position.
-            while (isActive) {
-                delay(500)
-                if (c.isPlaying) refresh()
+            try {
+                val page = when (request.kind) {
+                    ItemKind.Album -> music.album(request.id!!)
+                    ItemKind.Artist -> music.artist(request.id ?: music.findArtist(request.title)?.id ?: error("Couldn't find ${request.title} on YouTube Music"))
+                    ItemKind.Playlist -> music.playlist(request.id!!)
+                    ItemKind.Mix -> MusicPage(ItemKind.Mix, request.id, request.title, request.subtitle, imageUrl = request.imageUrl,
+                        songs = music.radio(request.id, request.params))
+                    else -> music.browse(request.id!!, request.params, request.title)
+                }
+                setPage(request, page)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                update(request) { it.copy(error = e.message ?: "Couldn't load this page") }
             }
         }
     }
 
-    // ================================================================ search
+    private fun setPage(request: PageRequest, page: MusicPage) = update(request) { it.copy(page = page) }
+
+    private fun update(request: PageRequest, f: (PageState) -> PageState) {
+        for (s in stacks.values) s.value = s.value.map { if (it.request === request) f(it) else it }
+    }
+
+    fun openItem(item: HomeItem) {
+        when (item.kind) {
+            ItemKind.Track -> item.tracks?.let { play(it, item.index) }
+            else -> open(PageRequest(item.kind, item.id, item.title, item.params, item.imageUrl, item.subtitle, tracks = item.tracks))
+        }
+    }
+
+    fun openMore(section: HomeSection) {
+        val id = section.moreId ?: return
+        open(PageRequest(if (id.startsWith("VL")) ItemKind.Playlist else ItemKind.Category, id, section.title, section.moreParams))
+    }
+
+    fun openArtist(track: Track) = open(PageRequest(ItemKind.Artist, track.artistId, track.primaryArtist))
+
+    fun openAlbum(track: Track) {
+        track.albumId?.let { open(PageRequest(ItemKind.Album, it, track.album)) }
+    }
+
+    fun openLiked() = open(PageRequest(ItemKind.Playlist, "liked", "Liked Songs", subtitle = "Your favourites", tracks = library.liked.value, liked = true))
+
+    // ---------------------------------------------------------------- Home
+
+    private val _home = MutableStateFlow(HomeUi())
+    val home: StateFlow<HomeUi> = _home
+    private var homeJob: Job? = null
+
+    private fun greeting() = when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
+        in 5..11 -> "Good morning"
+        in 12..17 -> "Good afternoon"
+        else -> "Good evening"
+    }
+
+    /** Shows the last Home right away and builds a new one if it's from another day. */
+    private fun loadHome() {
+        val (at, saved) = library.loadHome()
+        _home.value = HomeUi(greeting(), saved, stats = library.stats().takeIf { it.plays > 0 })
+        val today = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0) }.timeInMillis
+        if (saved.isEmpty() || at < today) buildHome()
+    }
+
+    fun buildHome() {
+        homeJob?.cancel()
+        homeJob = viewModelScope.launch {
+            _home.value = _home.value.copy(building = true, greeting = greeting(), stats = library.stats().takeIf { it.plays > 0 })
+            try {
+                val sections = homeSections()
+                _home.value = _home.value.copy(sections = sections, message = null)
+                library.saveHome(sections)
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                if (_home.value.sections.isEmpty()) _home.value = _home.value.copy(message = "Couldn't reach YouTube Music (${e.message}). Pull down or tap ↻ to try again.")
+            } finally {
+                _home.value = _home.value.copy(building = false)
+            }
+        }
+    }
+
+    /**
+     * Home from what you play: Recently played, Daily Mixes (the radio of your most-played songs), your
+     * top artists and fans' playlists of them, then YouTube Music's new releases, trending songs and charts.
+     */
+    private suspend fun homeSections(): List<HomeSection> = coroutineScope {
+        val recent = library.recentTracks(20)
+        val seeds = (library.topTracks(max = 6) + library.liked.value.take(6)).distinctBy { it.videoId }.take(6)
+        val artists = library.topArtists(max = 8)
+
+        val explore = async { music.explore() }
+        val mixes = seeds.mapIndexed { i, seed ->
+            async {
+                runCatching { music.radio(seed.videoId, max = 50) }.getOrNull()?.takeIf { it.size > 5 }?.let { songs ->
+                    val who = songs.map { it.primaryArtist }.filter { it.isNotEmpty() }.distinct().take(3)
+                    HomeItem(ItemKind.Mix, "Daily Mix ${i + 1}", who.joinToString(", ").ifEmpty { "Songs like ${seed.title}" },
+                        id = seed.videoId, imageUrl = seed.imageUrl, tracks = songs)
+                }
+            }
+        }
+        val artistTiles = artists.map { (name, id) ->
+            async {
+                runCatching { music.findArtist(name) }.getOrNull()
+                    ?.takeIf { YouTubeMusic.squash(it.title) == YouTubeMusic.squash(name) || it.id == id }
+            }
+        }
+        val fans = async {
+            val lists = artists.take(4).map { (name, _) -> async { music.communityPlaylists(name, 6) } }.awaitAll()
+            val picks = mutableListOf<HomeItem>()
+            for (round in 0 until 6) for (l in lists) if (round < l.size && picks.none { it.id == l[round].id } && picks.size < 14) picks += l[round]
+            picks
+        }
+
+        val out = mutableListOf<HomeSection>()
+        if (recent.isNotEmpty()) out += HomeSection("Recently played", items = recent.mapIndexed { i, t ->
+            HomeItem(ItemKind.Track, t.title, t.artist, imageUrl = t.imageUrl, tracks = recent, index = i)
+        })
+        mixes.awaitAll().filterNotNull().takeIf { it.isNotEmpty() }?.let { out += HomeSection("Made for you", "Daily Mixes from what you play", it) }
+        artistTiles.awaitAll().filterNotNull().distinctBy { it.id }.takeIf { it.isNotEmpty() }?.let { out += HomeSection("Your top artists", items = it) }
+        fans.await().takeIf { it.size >= 4 }?.let {
+            out += HomeSection("Community playlists for you", "Made by fans of " + artists.take(3).joinToString(", ") { a -> a.first }, it)
+        }
+        out += runCatching { explore.await() }.getOrDefault(emptyList()).filter { !it.title.startsWith("Moods") }
+        out
+    }
+
+    // ---------------------------------------------------------------- Explore
+
+    private val _explore = MutableStateFlow<List<HomeSection>>(emptyList())
+    val explore: StateFlow<List<HomeSection>> = _explore
+    private val _exploreError = MutableStateFlow<String?>(null)
+    val exploreError: StateFlow<String?> = _exploreError
+
+    fun loadExplore() {
+        _exploreError.value = null
+        viewModelScope.launch {
+            try { _explore.value = music.explore() } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _exploreError.value = "Couldn't load Explore (${e.message})."
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- Search
+
+    private val _search = MutableStateFlow(SearchUi())
+    val search: StateFlow<SearchUi> = _search
+    private var searchJob: Job? = null
 
     fun onQueryChange(q: String) {
-        _search.value = _search.value.copy(query = q)
+        _search.value = _search.value.copy(query = q, results = if (q.isBlank()) null else _search.value.results)
     }
 
     fun runSearch() {
         val q = _search.value.query.trim()
         if (q.isEmpty()) return
+        stacks.getValue(Tab.Search).value = emptyList()
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             _search.value = _search.value.copy(loading = true, error = null)
             _search.value = try {
-                _search.value.copy(loading = false, results = music.searchSongs(q))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
+                _search.value.copy(loading = false, results = music.searchAll(q))
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 _search.value.copy(loading = false, error = "Search failed: ${e.message}")
             }
         }
     }
 
-    // ================================================================ playback
+    private fun loadBrowse() = viewModelScope.launch {
+        runCatching { music.moodsAndGenres() }.getOrNull()?.let { _search.value = _search.value.copy(browse = it) }
+    }
 
-    /** Plays a search result, then keeps going with its radio, as YouTube Music does. */
-    fun play(track: Track) {
+    // ---------------------------------------------------------------- playback
+
+    private val _player = MutableStateFlow(PlayerUi())
+    val player: StateFlow<PlayerUi> = _player
+
+    /** Plays [list] from [index] on, like tapping a song in a list. */
+    fun play(list: List<Track>, index: Int = 0, shuffle: Boolean = false) {
         val c = controller ?: return
-        c.setMediaItem(PlaybackService.mediaItem(track))
+        if (list.isEmpty()) return
+        c.shuffleModeEnabled = shuffle
+        val start = if (shuffle) list.indices.random() else index
+        c.setMediaItems(list.map(PlaybackService::mediaItem), start, 0)
         c.prepare()
         c.play()
-        appendRadio(track.videoId)
+        if (list.size == 1) appendRadio(list[0].videoId)
+    }
+
+    /** A song on its own (a search result): it plays, then its radio, as YouTube Music does. */
+    fun playSong(track: Track) = play(listOf(track))
+
+    fun playNext(track: Track) {
+        val c = controller ?: return
+        if (c.mediaItemCount == 0) return play(listOf(track))
+        c.addMediaItem(c.currentMediaItemIndex + 1, PlaybackService.mediaItem(track))
     }
 
     fun addToQueue(track: Track) {
         val c = controller ?: return
+        if (c.mediaItemCount == 0) return play(listOf(track))
         c.addMediaItem(PlaybackService.mediaItem(track))
-        if (c.mediaItemCount == 1) { c.prepare(); c.play() }
+    }
+
+    fun startRadio(track: Track) = viewModelScope.launch {
+        val songs = runCatching { music.radio(track.videoId) }.getOrNull() ?: return@launch
+        play(songs)
+    }
+
+    fun playPageRadio(page: MusicPage) = viewModelScope.launch {
+        val songs = runCatching { music.radio(page.radioVideoId, page.radioPlaylistId) }.getOrNull() ?: return@launch
+        play(songs)
     }
 
     private fun appendRadio(videoId: String) = viewModelScope.launch {
         val more = runCatching { music.radio(videoId) }.getOrNull() ?: return@launch
         val c = controller ?: return@launch
-        if (c.mediaItemCount == 0 || c.getMediaItemAt(0).mediaId != videoId) return@launch // another song was tapped meanwhile
+        if (c.mediaItemCount == 0 || c.getMediaItemAt(0).mediaId != videoId) return@launch // another song was picked meanwhile
         val have = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }.toSet()
         c.addMediaItems(more.filter { it.videoId !in have }.map(PlaybackService::mediaItem))
     }
@@ -131,40 +378,118 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun next() { controller?.seekToNextMediaItem() }
-
     fun previous() { controller?.seekToPrevious() }
-
     fun seekTo(ms: Long) { controller?.seekTo(ms); refresh() }
-
     fun jumpTo(index: Int) { controller?.run { seekTo(index, 0); play() } }
-
     fun removeFromQueue(index: Int) { controller?.removeMediaItem(index) }
+    fun moveInQueue(from: Int, to: Int) { controller?.moveMediaItem(from, to) }
+
+    fun toggleShuffle() { controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
+
+    fun cycleRepeat() {
+        val c = controller ?: return
+        c.repeatMode = when (c.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+    }
+
+    // ---------------------------------------------------------------- library
+
+    val liked get() = library.liked
+    val saved get() = library.saved
+
+    fun toggleLike(track: Track) {
+        library.toggleLike(track)
+        // An open Liked Songs page follows along.
+        for (s in stacks.values) s.value = s.value.map {
+            if (it.request.liked) it.copy(page = it.page?.copy(songs = library.liked.value)) else it
+        }
+    }
+
+    fun toggleSave(page: MusicPage) {
+        library.toggleSave(HomeItem(page.kind, page.title, page.subtitle, page.id, imageUrl = page.imageUrl))
+    }
+
+    // ---------------------------------------------------------------- lyrics
+
+    private val _lyrics = MutableStateFlow(LyricsUi())
+    val lyrics: StateFlow<LyricsUi> = _lyrics
+    private var lyricsJob: Job? = null
+
+    private fun loadLyrics(track: Track, durationMs: Long) {
+        if (_lyrics.value.videoId == track.videoId) return
+        lyricsJob?.cancel()
+        _lyrics.value = LyricsUi(track.videoId, loading = true)
+        lyricsJob = viewModelScope.launch {
+            val lines = runCatching { lyricsService.get(track, durationMs) }.getOrDefault(emptyList())
+            if (_lyrics.value.videoId == track.videoId) _lyrics.value = LyricsUi(track.videoId, false, lines)
+        }
+    }
+
+    // ---------------------------------------------------------------- player state
+
+    private val trackCache = HashMap<String, Track>()
+    private var listenTrack: Track? = null
+    private var listenedMs = 0L
+
+    init {
+        loadHome()
+        viewModelScope.launch {
+            val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
+            val c = MediaController.Builder(app, token).buildAsync().await()
+            controller = c
+            c.addListener(object : Player.Listener {
+                override fun onEvents(player: Player, events: Player.Events) = refresh()
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = recordListen()
+            })
+            refresh()
+            var last = System.currentTimeMillis()
+            while (isActive) {
+                delay(250)
+                val now = System.currentTimeMillis()
+                if (c.isPlaying) { listenedMs += now - last; refresh() }
+                last = now
+            }
+        }
+    }
+
+    /** Saves how long the song that was playing was listened to (for Home and its stats). */
+    private fun recordListen() {
+        listenTrack?.let { library.recordListen(it, listenedMs) }
+        listenTrack = controller?.currentMediaItem?.let(PlaybackService::trackOf)
+        listenedMs = 0
+    }
 
     private fun refresh() {
         val c = controller ?: return
-        val md = c.mediaMetadata
+        val current = c.currentMediaItem?.let(PlaybackService::trackOf)
+        if (listenTrack == null && current != null) listenTrack = current
         val queue = (0 until c.mediaItemCount).map { i ->
-            val item: MediaItem = c.getMediaItemAt(i)
-            QueueEntry(i, item.mediaId, item.mediaMetadata.title?.toString().orEmpty(),
-                item.mediaMetadata.artist?.toString().orEmpty(), item.mediaMetadata.artworkUri?.toString())
+            val item = c.getMediaItemAt(i)
+            QueueEntry(i, trackCache.getOrPut(item.mediaId) { PlaybackService.trackOf(item) })
         }
+        val duration = c.duration.takeIf { it > 0 } ?: (current?.durationMs ?: 0)
         _player.value = PlayerUi(
-            title = md.title?.toString().orEmpty(),
-            artist = md.artist?.toString().orEmpty(),
-            imageUrl = md.artworkUri?.toString(),
+            track = current,
             isPlaying = c.isPlaying,
             isBuffering = c.playbackState == Player.STATE_BUFFERING,
             positionMs = c.currentPosition.coerceAtLeast(0),
-            durationMs = c.duration.takeIf { it > 0 } ?: (md.durationMs ?: 0),
-            hasPrevious = c.mediaItemCount > 0,
+            durationMs = duration,
             hasNext = c.hasNextMediaItem(),
             queue = queue,
             currentIndex = if (c.mediaItemCount == 0) -1 else c.currentMediaItemIndex,
+            shuffle = c.shuffleModeEnabled,
+            repeat = when (c.repeatMode) { Player.REPEAT_MODE_ALL -> Repeat.All; Player.REPEAT_MODE_ONE -> Repeat.One; else -> Repeat.Off },
             error = c.playerError?.let { "Couldn't play: ${it.errorCodeName}" },
         )
+        // Lyrics are matched to the real length of the audio, so wait until it's known.
+        if (current != null && c.duration > 0) loadLyrics(current, c.duration)
     }
 
     override fun onCleared() {
+        recordListen()
         controller?.release()
         controller = null
     }

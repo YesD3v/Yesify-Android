@@ -1,0 +1,423 @@
+package com.yesd3v.yesify.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import com.yesd3v.yesify.data.HomeItem
+import com.yesd3v.yesify.data.HomeSection
+import com.yesd3v.yesify.data.ItemKind
+import com.yesd3v.yesify.data.Library
+import com.yesd3v.yesify.data.MusicPage
+
+@Composable
+fun rememberSongMenu(vm: MainViewModel) = SongMenuActions(
+    playNext = vm::playNext,
+    addToQueue = vm::addToQueue,
+    startRadio = { vm.startRadio(it) },
+    toggleLike = vm::toggleLike,
+    isLiked = { vm.library.isLiked(it.videoId) },
+    goToArtist = vm::openArtist,
+    goToAlbum = vm::openAlbum,
+)
+
+// ==================================================================== Home
+
+@Composable
+fun HomeScreen(vm: MainViewModel) {
+    val home by vm.home.collectAsStateWithLifecycle()
+    val player by vm.player.collectAsStateWithLifecycle()
+    val menu = rememberSongMenu(vm)
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChrome)) {
+        item {
+            Column(Modifier.statusBarsPadding()) {
+                LargeTitle(home.greeting.ifEmpty { "Home" }) {
+                    if (home.building) CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp).padding(end = 4.dp))
+                    else IconButton(onClick = vm::buildHome) { Icon(Icons.Rounded.Refresh, "New picks", tint = Color.White) }
+                }
+                home.stats?.let { StatsCard(it) }
+            }
+        }
+        home.message?.let { item { Message(it) } }
+        if (home.sections.isEmpty() && home.building) item { SkeletonRows() }
+        if (home.stats == null && home.sections.isNotEmpty()) item {
+            Text("Play a few songs and Home fills up with mixes and artists picked for you.",
+                style = MaterialTheme.typography.bodyMedium, color = Glass.TextDim, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+        }
+        items(home.sections, key = { "h:" + it.title }) { s ->
+            SectionView(s, vm::openItem, { vm.openMore(s) }, menu, player.track?.videoId)
+        }
+    }
+}
+
+/** Your listening in numbers, like the desktop's landing ring. */
+@Composable
+private fun StatsCard(stats: Library.Stats) {
+    val hours = when {
+        stats.hours < 1 -> "${(stats.hours * 60).toInt()} min"
+        stats.hours < 10 -> "%.1fh".format(stats.hours)
+        else -> "${stats.hours.toInt()}h"
+    }
+    Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().glass(22.dp).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("${stats.songs} ${if (stats.songs == 1) "song" else "songs"}", fontWeight = FontWeight.Black, fontSize = 26.sp)
+            Text("$hours of music", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Glass.TextDim)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Text("${stats.plays} ${if (stats.plays == 1) "play" else "plays"}", fontWeight = FontWeight.Bold)
+            stats.onRepeat?.let { Text("On repeat: $it", color = Glass.TextDim, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        }
+    }
+}
+
+/** Placeholder rows while the first Home is on its way. */
+@Composable
+private fun SkeletonRows() {
+    Column {
+        repeat(3) {
+            Box(Modifier.padding(start = 20.dp, top = 26.dp, bottom = 12.dp).size(180.dp, 22.dp).clip(RoundedCornerShape(8.dp)).background(Glass.Fill))
+            Row(Modifier.padding(start = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                repeat(3) { Box(Modifier.size(156.dp).clip(RoundedCornerShape(12.dp)).background(Glass.Fill)) }
+            }
+        }
+    }
+}
+
+// ==================================================================== Explore
+
+@Composable
+fun ExploreScreen(vm: MainViewModel) {
+    val sections by vm.explore.collectAsStateWithLifecycle()
+    val error by vm.exploreError.collectAsStateWithLifecycle()
+    val player by vm.player.collectAsStateWithLifecycle()
+    val menu = rememberSongMenu(vm)
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChrome)) {
+        item { LargeTitle("Explore", Modifier.statusBarsPadding()) }
+        item {
+            Text("New releases, charts, moods and genres from YouTube Music", style = MaterialTheme.typography.bodyMedium,
+                color = Glass.TextDim, modifier = Modifier.padding(horizontal = 20.dp))
+        }
+        error?.let { item { Message(it, Modifier.clickable { vm.loadExplore() }) } }
+        if (sections.isEmpty() && error == null) item { SkeletonRows() }
+        items(sections, key = { "e:" + it.title }) { s -> SectionView(s, vm::openItem, { vm.openMore(s) }, menu, player.track?.videoId) }
+    }
+}
+
+// ==================================================================== Library
+
+@Composable
+fun LibraryScreen(vm: MainViewModel) {
+    val liked by vm.liked.collectAsStateWithLifecycle()
+    val saved by vm.saved.collectAsStateWithLifecycle()
+    val history by vm.library.history.collectAsStateWithLifecycle()
+    var filter by rememberSaveable { mutableStateOf<ItemKind?>(null) }
+    val shown = saved.filter { filter == null || it.kind == filter }
+    val recent = history.map { it.track }.distinctBy { it.videoId }.take(20)
+
+    LazyVerticalGrid(GridCells.Adaptive(156.dp), Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = BottomChrome),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        item(span = { GridItemSpan(maxLineSpan) }) { LargeTitle("Library", Modifier.statusBarsPadding().offset(x = (-16).dp)) }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LibraryRow("Liked Songs", "${liked.size} ${if (liked.size == 1) "song" else "songs"}", { LikedCover(52.dp) }) { vm.openLiked() }
+                if (recent.isNotEmpty()) LibraryRow("Recently played", "${recent.size} songs", {
+                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Glass.FillStrong), Alignment.Center) { Icon(Icons.Rounded.History, null, tint = Color.White) }
+                }) { vm.open(PageRequest(ItemKind.Playlist, "recent", "Recently played", subtitle = "What you've played lately", tracks = recent)) }
+            }
+        }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                listOf(null to "All", ItemKind.Playlist to "Playlists", ItemKind.Album to "Albums", ItemKind.Artist to "Artists").forEach { (k, label) ->
+                    Text(label, fontWeight = FontWeight.Bold, color = if (filter == k) Color.Black else Color.White,
+                        modifier = Modifier.clip(RoundedCornerShape(18.dp)).then(if (filter == k) Modifier.background(Color.White) else Modifier.glass(18.dp))
+                            .clickable { filter = k }.padding(horizontal = 14.dp, vertical = 8.dp))
+                }
+            }
+        }
+        if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            Message("Albums, playlists and artists you save show up here. Tap + on their page to save one.")
+        }
+        items(shown, key = { "l:" + it.key }) { item -> Tile(item, 156.dp) { vm.openItem(item) } }
+    }
+}
+
+@Composable
+private fun LibraryRow(title: String, subtitle: String, cover: @Composable () -> Unit, onClick: () -> Unit) {
+    Row(Modifier.fillMaxWidth().glass(18.dp).clickable(onClick = onClick).padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+        cover()
+        Spacer(Modifier.width(14.dp))
+        Column {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Glass.TextDim)
+        }
+    }
+}
+
+/** Liked Songs' own cover: a heart on a purple-blue gradient, as on desktop. */
+@Composable
+fun LikedCover(size: androidx.compose.ui.unit.Dp) {
+    Box(
+        Modifier.size(size).clip(RoundedCornerShape(size / 6))
+            .background(Brush.linearGradient(listOf(Color(0xFF4A2BD8), Color(0xFF8C7BFF), Color(0xFFB9F3E4)))),
+        contentAlignment = Alignment.Center,
+    ) { Icon(Icons.Rounded.Favorite, null, tint = Color.White, modifier = Modifier.size(size * 0.42f)) }
+}
+
+// ==================================================================== Search
+
+@Composable
+fun SearchScreen(vm: MainViewModel) {
+    val search by vm.search.collectAsStateWithLifecycle()
+    val player by vm.player.collectAsStateWithLifecycle()
+    val menu = rememberSongMenu(vm)
+    val focus = LocalFocusManager.current
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChrome)) {
+        item {
+            Column(Modifier.statusBarsPadding()) {
+                LargeTitle("Search")
+                TextField(
+                    value = search.query,
+                    onValueChange = vm::onQueryChange,
+                    singleLine = true,
+                    placeholder = { Text("Artists, songs, albums, playlists", color = Glass.TextDim) },
+                    leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Color.White) },
+                    trailingIcon = if (search.query.isNotEmpty()) {
+                        { IconButton(onClick = { vm.onQueryChange("") }) { Icon(Icons.Rounded.Close, "Clear", tint = Glass.TextDim) } }
+                    } else null,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); vm.runSearch() }),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Glass.FillStrong, unfocusedContainerColor = Glass.Fill,
+                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, cursorColor = Color.White,
+                    ),
+                    textStyle = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().glass(16.dp),
+                )
+            }
+        }
+        val r = search.results
+        when {
+            search.loading -> item { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator(color = Color.White) } }
+            search.error != null -> item { Message(search.error!!) }
+            r == null -> {
+                // Nothing searched yet: browse moods and genres, like Apple Music's categories.
+                items(search.browse, key = { "b:" + it.title }) { s ->
+                    SectionHeader(s.title)
+                    CategoryGrid(s.items) { vm.openItem(it) }
+                }
+            }
+            else -> {
+                if (r.songs.isNotEmpty()) {
+                    item { SectionHeader("Songs") }
+                    itemsIndexed(r.songs.take(8), key = { _, t -> "s:" + t.videoId }) { _, t ->
+                        SongRow(t, onClick = { vm.playSong(t) }, menu = menu, active = t.videoId == player.track?.videoId)
+                    }
+                }
+                fun row(title: String, list: List<HomeItem>) {
+                    if (list.isEmpty()) return
+                    item(key = "r:$title") {
+                        SectionHeader(title)
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            items(list, key = { it.key }) { Tile(it, 140.dp) { vm.openItem(it) } }
+                        }
+                    }
+                }
+                row("Artists", r.artists)
+                row("Albums", r.albums)
+                row("Playlists", r.playlists)
+                row("Community playlists", r.communityPlaylists)
+                if (r.songs.size > 8) {
+                    item { SectionHeader("More songs") }
+                    items(r.songs.drop(8), key = { "s2:" + it.videoId }) { t ->
+                        SongRow(t, onClick = { vm.playSong(t) }, menu = menu, active = t.videoId == player.track?.videoId)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Genres and moods as two columns of coloured cards. */
+@Composable
+private fun CategoryGrid(items: List<HomeItem>, onItem: (HomeItem) -> Unit) {
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        items.chunked(2).forEach { pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                pair.forEach { item ->
+                    val c = item.color?.let { Color(it.toInt()) } ?: Color(0xFF555566)
+                    Box(
+                        Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(14.dp))
+                            .background(Brush.linearGradient(listOf(c.copy(alpha = 0.85f), c.copy(alpha = 0.35f))))
+                            .clickable { onItem(item) }.padding(12.dp),
+                        contentAlignment = Alignment.BottomStart,
+                    ) { Text(item.title, fontWeight = FontWeight.Black, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+// ==================================================================== Album / artist / playlist / mix page
+
+@Composable
+fun PageScreen(state: PageState, vm: MainViewModel) {
+    val player by vm.player.collectAsStateWithLifecycle()
+    val saved by vm.saved.collectAsStateWithLifecycle()
+    val menu = rememberSongMenu(vm)
+    val r = state.request
+    val page = state.page
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChrome)) {
+            item { PageHeader(r, page, saved.any { it.id == page?.id && page?.id != null }, vm) }
+            when {
+                state.error != null -> item { Message(state.error) }
+                page == null -> item { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator(color = Color.White) } }
+                else -> {
+                    if (page.songs.isNotEmpty()) {
+                        if (page.kind == ItemKind.Artist) item { SectionHeader(page.songsTitle) }
+                        val songs = if (page.kind == ItemKind.Artist) page.songs.take(10) else page.songs
+                        itemsIndexed(songs, key = { i, t -> "p:$i:${t.videoId}" }) { i, t ->
+                            SongRow(t, onClick = { vm.play(page.songs, i) }, menu = menu, active = t.videoId == player.track?.videoId,
+                                number = if (page.kind == ItemKind.Album) i + 1 else null, showCover = page.kind != ItemKind.Album)
+                        }
+                    } else if (page.sections.isEmpty()) item { Message(if (r.liked) "Songs you like show up here. Tap ♡ on a song to add it." else "Nothing here.") }
+                    if (page.description.isNotEmpty() && page.kind == ItemKind.Artist) item {
+                        SectionHeader("About")
+                        Text(page.description, style = MaterialTheme.typography.bodyMedium, color = Glass.TextDim,
+                            modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().glass(18.dp).padding(16.dp))
+                    }
+                    items(page.sections, key = { "ps:" + it.title + it.items.size }) { s ->
+                        SectionView(s, vm::openItem, { vm.openMore(s) }, menu, player.track?.videoId)
+                    }
+                }
+            }
+        }
+        // Back, floating over the header.
+        Box(Modifier.statusBarsPadding().padding(8.dp).size(42.dp).glass(21.dp, strong = true).clickable { vm.back() }, Alignment.Center) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun PageHeader(r: PageRequest, page: MusicPage?, isSaved: Boolean, vm: MainViewModel) {
+    val title = page?.title?.ifEmpty { null } ?: r.title
+    val subtitle = page?.subtitle?.ifEmpty { null } ?: r.subtitle
+    val image = page?.imageUrl ?: r.imageUrl
+    val songs = page?.songs.orEmpty()
+    val canSave = page != null && page.id != null && !r.liked && r.id != "recent" && page.kind in setOf(ItemKind.Album, ItemKind.Playlist, ItemKind.Artist)
+
+    @Composable
+    fun Buttons() {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (songs.isNotEmpty()) {
+                PillButton("Play", Icons.Rounded.PlayArrow, true, Modifier.weight(1f)) { vm.play(songs) }
+                PillButton("Shuffle", Icons.Rounded.Shuffle, false, Modifier.weight(1f)) { vm.play(songs, shuffle = true) }
+            }
+            if (page?.radioVideoId != null || page?.radioPlaylistId != null) {
+                Box(Modifier.size(46.dp).glass(23.dp, strong = true).clickable { vm.playPageRadio(page!!) }, Alignment.Center) { Icon(Icons.Rounded.Radio, "Radio", tint = Color.White) }
+            }
+            if (canSave) {
+                Box(Modifier.size(46.dp).glass(23.dp, strong = true).clickable { vm.toggleSave(page!!) }, Alignment.Center) {
+                    Icon(if (isSaved) Icons.Rounded.Check else Icons.Rounded.Add, if (isSaved) "Saved" else "Save to library", tint = Color.White)
+                }
+            }
+        }
+    }
+
+    if ((page?.kind ?: r.kind) == ItemKind.Artist) {
+        // Artists: their photo edge to edge with the name over it.
+        Box(Modifier.fillMaxWidth().aspectRatio(1.05f)) {
+            if (image != null) AsyncImage(ImageRequest.Builder(LocalContext.current).data(image).build(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f))))
+            Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 6.dp)) {
+                Text(title, fontWeight = FontWeight.Black, fontSize = 40.sp, lineHeight = 42.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (subtitle.isNotEmpty()) Text(subtitle, fontWeight = FontWeight.Bold, color = Glass.TextDim)
+            }
+        }
+        Buttons()
+        return
+    }
+
+    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (r.liked) LikedCover(240.dp) else Cover(image, 240.dp, 16.dp)
+        Spacer(Modifier.height(18.dp))
+        Text(title, fontWeight = FontWeight.Black, fontSize = 24.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp))
+        if (subtitle.isNotEmpty()) Text(subtitle, fontWeight = FontWeight.SemiBold, color = Glass.TextDim, textAlign = TextAlign.Center, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+        Buttons()
+        if (page != null && page.description.isNotEmpty()) Text(page.description, style = MaterialTheme.typography.bodySmall, color = Glass.TextDim,
+            maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp))
+    }
+}

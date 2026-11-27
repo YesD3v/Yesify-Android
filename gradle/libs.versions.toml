@@ -13,6 +13,7 @@ desugar = "2.1.5"
 coroutines = "1.11.0"
 json = "20260814"
 junit = "4.13.2"
+haze = "2.1.0"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -35,6 +36,9 @@ newpipe-extractor = { module = "com.github.TeamNewPipe:NewPipeExtractor", versio
 desugar = { module = "com.android.tools:desugar_jdk_libs_nio", version.ref = "desugar" }
 coroutines-guava = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-guava", version.ref = "coroutines" }
 json = { module = "org.json:json", version.ref = "json" }
+haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
+haze-glass = { module = "dev.chrisbanes.haze:haze-glass", version.ref = "haze" }
+haze-blur = { module = "dev.chrisbanes.haze:haze-blur", version.ref = "haze" }
 junit = { module = "junit:junit", version.ref = "junit" }
 
 [plugins]

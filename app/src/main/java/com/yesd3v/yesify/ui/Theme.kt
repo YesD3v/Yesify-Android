@@ -50,7 +50,9 @@ private val Type = Typography(
     displaySmall = TextStyle(fontWeight = FontWeight.Black, fontSize = 34.sp, letterSpacing = (-0.5).sp),
     titleLarge = TextStyle(fontWeight = FontWeight.ExtraBold, fontSize = 22.sp),
     titleMedium = TextStyle(fontWeight = FontWeight.Bold, fontSize = 16.sp),
+    titleSmall = TextStyle(fontWeight = FontWeight.Bold, fontSize = 14.sp),
     bodyMedium = TextStyle(fontWeight = FontWeight.Medium, fontSize = 14.sp),
+    bodySmall = TextStyle(fontWeight = FontWeight.Medium, fontSize = 12.sp),
     labelSmall = TextStyle(fontWeight = FontWeight.SemiBold, fontSize = 11.sp),
 )
 

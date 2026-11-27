@@ -16,6 +16,6 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        setContent { YesifyTheme { YesifyScreen(vm) } }
+        setContent { YesifyTheme { YesifyApp(vm) } }
     }
 }

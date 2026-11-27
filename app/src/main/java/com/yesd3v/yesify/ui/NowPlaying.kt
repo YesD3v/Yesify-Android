@@ -1,0 +1,341 @@
+package com.yesd3v.yesify.ui
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
+import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yesd3v.yesify.data.LyricLine
+import com.yesd3v.yesify.data.Track
+import kotlin.math.roundToInt
+
+/** The full-screen player: big cover, or lyrics, or the queue, with the controls under them. */
+@Composable
+fun NowPlayingScreen(vm: MainViewModel) {
+    val p by vm.player.collectAsStateWithLifecycle()
+    val mode by vm.npMode.collectAsStateWithLifecycle()
+    val liked by vm.liked.collectAsStateWithLifecycle()
+    val track = p.track ?: return
+    val isLiked = liked.any { it.videoId == track.videoId }
+    var dragY by remember { mutableFloatStateOf(0f) }
+    val density = LocalDensity.current
+
+    Box(
+        Modifier.fillMaxSize()
+            .offset { IntOffset(0, dragY.roundToInt().coerceAtLeast(0)) }
+            .clip(RoundedCornerShape(if (dragY > 0) 28.dp else 0.dp))
+            .background(Glass.Backdrop),
+    ) {
+        Backdrop(track.imageUrl, dim = 0.5f)
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            // Grabber: drag down (or tap) to close.
+            Box(
+                Modifier.fillMaxWidth().height(36.dp)
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragEnd = { if (dragY > with(density) { 140.dp.toPx() }) vm.closeNowPlaying(); dragY = 0f },
+                            onDragCancel = { dragY = 0f },
+                        ) { _, d -> dragY = (dragY + d).coerceAtLeast(0f) }
+                    }
+                    .clickable { vm.closeNowPlaying() },
+                contentAlignment = Alignment.Center,
+            ) { Box(Modifier.size(42.dp, 5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.45f))) }
+
+            AnimatedContent(mode, Modifier.weight(1f), transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) }, label = "np") { m ->
+                when (m) {
+                    NowPlayingMode.Cover -> Column(Modifier.fillMaxSize().padding(horizontal = 26.dp), verticalArrangement = Arrangement.Center) {
+                        val scale by animateFloatAsState(if (p.isPlaying) 1f else 0.86f, spring(dampingRatio = 0.6f, stiffness = 300f), label = "cover")
+                        Cover(track.imageUrl, 1.dp, 14.dp, modifier = Modifier.fillMaxWidth().aspectRatio(1f).scale(scale)
+                            .shadow(30.dp, RoundedCornerShape(14.dp)))
+                        Spacer(Modifier.height(30.dp))
+                        TitleRow(track, isLiked, vm, big = true)
+                    }
+                    NowPlayingMode.Lyrics -> Column(Modifier.fillMaxSize()) {
+                        SmallHeader(track, isLiked, vm)
+                        LyricsView(vm, Modifier.weight(1f))
+                    }
+                    NowPlayingMode.Queue -> Column(Modifier.fillMaxSize()) {
+                        SmallHeader(track, isLiked, vm)
+                        QueueView(vm, p, Modifier.weight(1f))
+                    }
+                }
+            }
+
+            Column(Modifier.padding(horizontal = 26.dp)) {
+                SeekBar(p.positionMs, p.durationMs, vm::seekTo)
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    BigButton(Icons.Rounded.SkipPrevious, "Previous", 46.dp, vm::previous)
+                    Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
+                        if (p.isBuffering && !p.isPlaying) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(54.dp))
+                        else BigButton(if (p.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (p.isPlaying) "Pause" else "Play", 66.dp, vm::togglePlay)
+                    }
+                    BigButton(Icons.Rounded.SkipNext, "Next", 46.dp, vm::next, enabled = p.hasNext)
+                }
+                // Lyrics · shuffle · repeat · queue, like Apple Music's bottom row.
+                Row(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    ToggleButton(Icons.Rounded.FormatQuote, "Lyrics", mode == NowPlayingMode.Lyrics) { vm.setNpMode(NowPlayingMode.Lyrics) }
+                    ToggleButton(Icons.Rounded.Shuffle, "Shuffle", p.shuffle, vm::toggleShuffle)
+                    ToggleButton(if (p.repeat == Repeat.One) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, "Repeat", p.repeat != Repeat.Off, vm::cycleRepeat)
+                    ToggleButton(Icons.AutoMirrored.Rounded.QueueMusic, "Queue", mode == NowPlayingMode.Queue) { vm.setNpMode(NowPlayingMode.Queue) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TitleRow(track: Track, isLiked: Boolean, vm: MainViewModel, big: Boolean) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(track.title, fontWeight = FontWeight.ExtraBold, fontSize = if (big) 22.sp else 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(track.artist, fontWeight = FontWeight.SemiBold, fontSize = if (big) 18.sp else 15.sp, color = Glass.TextDim, maxLines = 1,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.clickable { vm.openArtist(track) })
+        }
+        Box(Modifier.size(40.dp).clip(CircleShape).background(Glass.FillStrong).clickable { vm.toggleLike(track) }, Alignment.Center) {
+            Icon(if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (isLiked) "Unlike" else "Like", tint = Color.White, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Box {
+            Box(Modifier.size(40.dp).clip(CircleShape).background(Glass.FillStrong).clickable { menuOpen = true }, Alignment.Center) {
+                Icon(Icons.Rounded.MoreHoriz, "More", tint = Color.White)
+            }
+            SongMenu(track, rememberSongMenu(vm), menuOpen) { menuOpen = false }
+        }
+    }
+}
+
+@Composable
+private fun SmallHeader(track: Track, isLiked: Boolean, vm: MainViewModel) {
+    Row(Modifier.padding(horizontal = 22.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Cover(track.imageUrl, 60.dp, 8.dp, modifier = Modifier.clickable { vm.setNpMode(NowPlayingMode.Cover) })
+        Spacer(Modifier.width(14.dp))
+        Box(Modifier.weight(1f)) { TitleRow(track, isLiked, vm, big = false) }
+    }
+}
+
+@Composable
+private fun BigButton(icon: ImageVector, label: String, size: androidx.compose.ui.unit.Dp, onClick: () -> Unit, enabled: Boolean = true) {
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(size + 14.dp)) {
+        Icon(icon, label, tint = if (enabled) Color.White else Glass.TextDim, modifier = Modifier.size(size))
+    }
+}
+
+@Composable
+private fun ToggleButton(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(44.dp).clip(CircleShape).then(if (on) Modifier.background(Color.White.copy(alpha = 0.22f)) else Modifier).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, label, tint = if (on) Color.White else Glass.TextDim, modifier = Modifier.size(24.dp)) }
+}
+
+/** A thin seek bar that thickens while dragged, Apple Music style. */
+@Composable
+fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) {
+    var drag by remember { mutableStateOf<Float?>(null) }
+    val duration = durationMs.coerceAtLeast(1)
+    val fraction = drag ?: (positionMs.toFloat() / duration).coerceIn(0f, 1f)
+    val thick by animateFloatAsState(if (drag != null) 10f else 6f, label = "seek")
+    Column {
+        BoxWithConstraints(
+            Modifier.fillMaxWidth().height(28.dp)
+                .pointerInput(duration) {
+                    detectTapGestures { o -> onSeek((o.x / size.width * duration).toLong()) }
+                }
+                .pointerInput(duration) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { o -> drag = (o.x / size.width).coerceIn(0f, 1f) },
+                        onDragEnd = { drag?.let { onSeek((it * duration).toLong()) }; drag = null },
+                        onDragCancel = { drag = null },
+                    ) { change, _ -> drag = (change.position.x / size.width).coerceIn(0f, 1f) }
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Box(Modifier.fillMaxWidth().height(thick.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.25f))) {
+                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.White))
+            }
+        }
+        Row {
+            Text(formatTime((fraction * duration).toLong()), style = MaterialTheme.typography.labelSmall, color = Glass.TextDim, modifier = Modifier.weight(1f))
+            Text("-" + formatTime(durationMs - (fraction * duration).toLong()), style = MaterialTheme.typography.labelSmall, color = Glass.TextDim)
+        }
+    }
+}
+
+// ==================================================================== lyrics
+
+@Composable
+private fun LyricsView(vm: MainViewModel, modifier: Modifier) {
+    val lyrics by vm.lyrics.collectAsStateWithLifecycle()
+    val p by vm.player.collectAsStateWithLifecycle()
+    val lines = lyrics.lines
+    when {
+        lyrics.loading -> Box(modifier.fillMaxWidth(), Alignment.Center) { CircularProgressIndicator(color = Color.White) }
+        lines.isEmpty() -> Box(modifier.fillMaxWidth(), Alignment.Center) { Message("No lyrics found for this song.") }
+        else -> {
+            // Smooth position between the player's updates, so words light up on time.
+            var now by remember { mutableLongStateOf(p.positionMs) }
+            LaunchedEffect(p.positionMs, p.isPlaying) {
+                val base = p.positionMs
+                val start = System.nanoTime()
+                now = base
+                while (p.isPlaying) {
+                    androidx.compose.runtime.withFrameNanos { }
+                    now = base + (System.nanoTime() - start) / 1_000_000
+                }
+            }
+            val synced = lyrics.synced
+            val active = if (!synced) -1 else lines.indexOfLast { it.timeMs != null && it.timeMs <= now + 150 }
+            val list = rememberLazyListState()
+            var userScrolledAt by remember { mutableLongStateOf(0L) }
+            LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress) userScrolledAt = System.currentTimeMillis() }
+            LaunchedEffect(active) {
+                if (active >= 0 && System.currentTimeMillis() - userScrolledAt > 2500) {
+                    list.animateScrollToItem(active.coerceAtLeast(0), scrollOffset = -list.layoutInfo.viewportSize.height / 4)
+                }
+            }
+            LazyColumn(modifier.fillMaxWidth(), state = list, contentPadding = PaddingValues(start = 26.dp, end = 26.dp, top = 24.dp, bottom = 300.dp)) {
+                itemsIndexed(lines) { i, line ->
+                    LyricLineView(line, i == active, if (synced && i < active) 1 else if (synced && i > active) -1 else 0, now, synced) {
+                        line.timeMs?.let { vm.seekTo(it); userScrolledAt = 0 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LyricLineView(line: LyricLine, active: Boolean, past: Int, now: Long, synced: Boolean, onClick: () -> Unit) {
+    val alpha by animateFloatAsState(if (!synced || active) 1f else 0.38f, tween(350), label = "lineAlpha")
+    val scale by animateFloatAsState(if (active) 1f else 0.96f, tween(350), label = "lineScale")
+    if (line.isBreak) {
+        // An instrumental break: three dots that fill while it lasts.
+        if (active) {
+            val end = line.endMs ?: return
+            val f = ((now - (line.timeMs ?: 0)).toFloat() / (end - (line.timeMs ?: 0)).coerceAtLeast(1)).coerceIn(0f, 1f)
+            Row(Modifier.padding(vertical = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(3) { d ->
+                    val lit = ((f * 3) - d).coerceIn(0f, 1f)
+                    Box(Modifier.size(12.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.3f + 0.7f * lit)))
+                }
+            }
+        }
+        return
+    }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(enabled = synced, onClick = onClick)
+            .graphicsLayer { this.alpha = alpha; scaleX = scale; scaleY = scale; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
+            .padding(vertical = 10.dp),
+    ) {
+        val text = if (active && line.words.isNotEmpty()) buildAnnotatedString {
+            // Word by word: sung words are white, the one being sung fades in, the rest wait dimmed.
+            for (w in line.words) {
+                val f = when {
+                    now >= w.endMs -> 1f
+                    now <= w.startMs -> 0f
+                    else -> (now - w.startMs).toFloat() / (w.endMs - w.startMs).coerceAtLeast(1)
+                }
+                withStyle(SpanStyle(color = Color.White.copy(alpha = 0.38f + 0.62f * f))) { append(w.text) }
+            }
+        } else buildAnnotatedString { append(line.text) }
+        Text(text, fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+        if (line.background.isNotEmpty()) Text(line.background, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold,
+            color = Color.White.copy(alpha = if (active) 0.75f else 0.5f), modifier = Modifier.padding(top = 4.dp))
+    }
+}
+
+// ==================================================================== queue
+
+@Composable
+private fun QueueView(vm: MainViewModel, p: PlayerUi, modifier: Modifier) {
+    val list = rememberLazyListState()
+    LaunchedEffect(Unit) { if (p.currentIndex > 0) list.scrollToItem(p.currentIndex) }
+    val menu = rememberSongMenu(vm)
+    Column(modifier) {
+        Text("Playing next", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 24.dp, top = 6.dp, bottom = 6.dp))
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)) {
+            itemsIndexed(p.queue, key = { _, e -> "${e.index}-${e.track.videoId}" }) { _, e ->
+                SongRow(e.track, onClick = { vm.jumpTo(e.index) }, menu = menu, active = e.index == p.currentIndex, dim = e.index < p.currentIndex) {
+                    if (e.index != p.currentIndex) IconButton(onClick = { vm.removeFromQueue(e.index) }) { Icon(Icons.Rounded.Close, "Remove", tint = Glass.TextDim) }
+                }
+            }
+        }
+    }
+}
