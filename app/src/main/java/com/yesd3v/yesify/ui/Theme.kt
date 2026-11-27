@@ -3,7 +3,9 @@ package com.yesd3v.yesify.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -54,4 +56,7 @@ private val Type = Typography(
 
 @Composable
 fun YesifyTheme(content: @Composable () -> Unit) =
-    MaterialTheme(colorScheme = Scheme, typography = Type, content = content)
+    MaterialTheme(colorScheme = Scheme, typography = Type) {
+        // No Surface sits under the screen, so say what colour text and icons default to.
+        CompositionLocalProvider(LocalContentColor provides Color.White, content = content)
+    }
