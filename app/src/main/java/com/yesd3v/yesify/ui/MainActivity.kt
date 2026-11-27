@@ -3,6 +3,7 @@ package com.yesd3v.yesify.ui
 import android.content.Intent
 import android.os.Bundle
 import androidx.lifecycle.lifecycleScope
+import com.yesd3v.yesify.update.UpdateReceiver
 import com.yesd3v.yesify.update.Updater
 import kotlinx.coroutines.launch
 import com.yesd3v.yesify.playback.ImportService
@@ -28,7 +29,10 @@ class MainActivity : ComponentActivity() {
     /** Each time Yesify comes to the front: a newer release on GitHub installs itself. */
     override fun onResume() {
         super.onResume()
-        lifecycleScope.launch { Updater.checkAndUpdate(this@MainActivity) }
+        lifecycleScope.launch {
+            Updater.resume(this@MainActivity) // back from "Allow from this source": carry on
+            Updater.checkAndUpdate(this@MainActivity)
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -38,6 +42,8 @@ class MainActivity : ComponentActivity() {
 
     /** A tapped "Import finished" notification opens that playlist; a shared Spotify link imports it. */
     private fun openFrom(intent: Intent?) {
+        if (intent?.getBooleanExtra(UpdateReceiver.EXTRA_UPDATED, false) == true)
+            androidx.core.app.NotificationManagerCompat.from(this).cancel(UpdateReceiver.NOTIFICATION_ID)
         intent?.getStringExtra(ImportService.EXTRA_OPEN)?.let { vm.openSaved(it) }
         // A Spotify link shared to Yesify (Share → Yesify in Spotify) starts importing it.
         if (intent?.action == Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT)

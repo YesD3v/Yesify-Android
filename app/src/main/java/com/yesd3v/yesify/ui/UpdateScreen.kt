@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -33,6 +34,7 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -50,12 +52,14 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.yesd3v.yesify.update.UpdateState
 import com.yesd3v.yesify.update.Updater
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
 
 /**
  * Covers the whole app while an update downloads and installs. Nothing behind it can be touched and
- * Back does nothing; only a failed update lets you go on ("Not now") or try again.
+ * Back does nothing; only a failed update, or one Android has been waiting on for a while, lets you
+ * go on ("Not now").
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -75,6 +79,7 @@ fun UpdateScreen() {
         ) {
             Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val failed = state as? UpdateState.Failed
+                val waiting = state as? UpdateState.Waiting
                 AnimatedContent(failed != null, transitionSpec = { (fadeIn() + scaleIn(spring(0.5f, 400f))) togetherWith fadeOut() }, label = "updIcon") { f ->
                     if (!f) LoadingIndicator(Modifier.size(140.dp), color = Color.White)
                     else Box(Modifier.size(140.dp), Alignment.Center) { Text("!", fontSize = 72.sp, fontWeight = FontWeight.Black) }
@@ -83,10 +88,18 @@ fun UpdateScreen() {
                 val release = when (val s = state) {
                     is UpdateState.Downloading -> s.release
                     is UpdateState.Installing -> s.release
+                    is UpdateState.Waiting -> s.release
                     is UpdateState.Failed -> s.release
                     UpdateState.None -> null
                 }
-                Text(if (failed != null) "Update didn't finish" else "Updating Yesify", fontWeight = FontWeight.Black, fontSize = 28.sp, textAlign = TextAlign.Center)
+                val title = when {
+                    failed != null -> "Update didn't finish"
+                    waiting != null -> "Waiting for you"
+                    else -> "Updating Yesify"
+                }
+                AnimatedContent(title, transitionSpec = { fadeIn(tween(300)) togetherWith fadeOut(tween(200)) }, label = "updTitle") {
+                    Text(it, fontWeight = FontWeight.Black, fontSize = 28.sp, textAlign = TextAlign.Center)
+                }
                 if (release != null) Text("Version ${release.version}", fontWeight = FontWeight.SemiBold, color = Glass.TextDim,
                     modifier = Modifier.padding(top = 4.dp))
                 Spacer(Modifier.height(30.dp))
@@ -112,6 +125,32 @@ fun UpdateScreen() {
                         )
                         Text("Installing…", color = Glass.TextDim, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
                     }
+                    is UpdateState.Waiting -> {
+                        // The bar stays full and keeps waving, dimmer, while Android waits on the user.
+                        LinearWavyProgressIndicator(
+                            progress = { 1f }, modifier = Modifier.width(280.dp).height(26.dp),
+                            color = Color.White.copy(alpha = 0.55f), trackColor = Color.White.copy(alpha = 0.18f), stroke = thick, trackStroke = track,
+                            wavelength = 36.dp,
+                        )
+                        Text(
+                            if (s.forPermission) "Downloaded. Android needs you to let Yesify install its updates: turn on “Allow from this source”, then come back."
+                            else "Downloaded. Android is asking you to confirm: tap Update. If Play Protect asks about Yesify, let it check the app.",
+                            color = Glass.TextDim, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 18.dp),
+                        )
+                        // Still waiting after a few seconds: a button that goes straight to what's needed.
+                        val late by produceState(false, s.since) {
+                            delay((6_000 - (System.currentTimeMillis() - s.since)).coerceAtLeast(0))
+                            value = true
+                        }
+                        AnimatedVisibility(late, enter = fadeIn(tween(300)) + scaleIn(spring(0.6f, 500f), initialScale = 0.9f), exit = fadeOut()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(top = 24.dp)) {
+                                PillButton("Not now", Icons.Rounded.Close, false, Modifier.weight(1f)) { Updater.dismiss() }
+                                PillButton(if (s.forPermission || !Updater.canInstall(context)) "Allow" else "Update", Icons.Rounded.Check, true, Modifier.weight(1f)) {
+                                    scope.launch { Updater.allow(context) }
+                                }
+                            }
+                        }
+                    }
                     is UpdateState.Failed -> {
                         Text(s.message, color = Glass.TextDim, textAlign = TextAlign.Center, modifier = Modifier.padding(bottom = 22.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
@@ -123,8 +162,9 @@ fun UpdateScreen() {
                     }
                     UpdateState.None -> Unit
                 }
-                if (failed == null) Text("Yesify closes for a moment while Android installs it.", color = Glass.TextDim.copy(alpha = 0.7f),
-                    fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 26.dp))
+                if (state is UpdateState.Downloading || state is UpdateState.Installing)
+                    Text("Yesify closes for a moment while Android installs it, then opens again.", color = Glass.TextDim.copy(alpha = 0.7f),
+                        fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 26.dp))
             }
         }
     }

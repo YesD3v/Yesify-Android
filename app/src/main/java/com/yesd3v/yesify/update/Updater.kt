@@ -1,10 +1,13 @@
 package com.yesd3v.yesify.update
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import com.yesd3v.yesify.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +31,11 @@ sealed interface UpdateState {
         val progress get() = if (total > 0) bytes.toFloat() / total else 0f
     }
     data class Installing(val release: Release) : UpdateState
+    /**
+     * Android is waiting on the user: to allow Yesify to install apps ([forPermission]), or to
+     * confirm the update (and maybe a Play Protect check).
+     */
+    data class Waiting(val release: Release, val forPermission: Boolean, val since: Long = System.currentTimeMillis()) : UpdateState
     data class Failed(val release: Release, val message: String) : UpdateState
 }
 
@@ -45,6 +53,17 @@ object Updater {
     val state: StateFlow<UpdateState> = _state
 
     private var lastCheck = 0L
+    /** The downloaded update, kept so a retry doesn't download it again. */
+    private var pending: Pair<Release, File>? = null
+    /** Android's "Update this app?" screen, to show again if it was put away. */
+    private var confirm: Intent? = null
+
+    /** Marks an update this app started, so the new version knows to reopen. */
+    internal fun reopenMarker(context: Context) = File(context.filesDir, "update-reopen")
+
+    fun canInstall(context: Context) = Build.VERSION.SDK_INT < 26 || context.packageManager.canRequestPackageInstalls()
+
+    private val busy get() = _state.value.let { it is UpdateState.Downloading || it is UpdateState.Installing || it is UpdateState.Waiting }
 
     /** Versions are dates, "2026.11.27" (a second build that day: "2026.11.27.2"). */
     fun isNewer(candidate: String, current: String): Boolean {
@@ -77,7 +96,7 @@ object Updater {
 
     /** Checks (at most every 30 minutes) and, if there's an update, installs it. */
     suspend fun checkAndUpdate(context: Context, force: Boolean = false) {
-        if (_state.value is UpdateState.Downloading || _state.value is UpdateState.Installing) return
+        if (busy) return
         val now = System.currentTimeMillis()
         if (!force && now - lastCheck < 30 * 60_000) return
         lastCheck = now
@@ -88,10 +107,13 @@ object Updater {
     suspend fun update(context: Context, release: Release) {
         val app = context.applicationContext
         try {
-            _state.value = UpdateState.Downloading(release, 0, release.size)
-            val apk = download(app, release)
-            _state.value = UpdateState.Installing(release)
-            install(app, apk)
+            val apk = pending?.takeIf { (r, f) -> r == release && f.isFile && (release.size <= 0 || f.length() == release.size) }?.second
+                ?: run {
+                    _state.value = UpdateState.Downloading(release, 0, release.size)
+                    download(app, release)
+                }
+            pending = release to apk
+            installOrAsk(context, release, apk)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -99,11 +121,70 @@ object Updater {
         }
     }
 
-    /** Lets the app be used again after a failed update ("Not now"). */
-    fun dismiss() { if (_state.value is UpdateState.Failed) _state.value = UpdateState.None }
+    /** Installs, or first asks for "Allow from this source" when Yesify can't install apps yet. */
+    private suspend fun installOrAsk(context: Context, release: Release, apk: File) {
+        if (!canInstall(context)) {
+            _state.value = UpdateState.Waiting(release, forPermission = true)
+            openInstallSetting(context)
+            return
+        }
+        _state.value = UpdateState.Installing(release)
+        confirm = null
+        reopenMarker(context).writeText(System.currentTimeMillis().toString())
+        install(context.applicationContext, apk)
+    }
 
-    internal fun installFailed(message: String) {
-        val r = (_state.value as? UpdateState.Installing)?.release ?: return
+    /** Yesify is back in front: if the user has just allowed installs, carry on by itself. */
+    suspend fun resume(context: Context) {
+        val s = _state.value as? UpdateState.Waiting ?: return
+        val (release, apk) = pending ?: return
+        if (s.forPermission && canInstall(context) && release == s.release) {
+            try { installOrAsk(context, release, apk) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _state.value = UpdateState.Failed(release, e.message ?: "Android couldn't install the update.")
+            }
+        }
+    }
+
+    /**
+     * The "Allow" button while waiting: the "Allow from this source" setting if that's still off,
+     * otherwise Android's update prompt again.
+     */
+    suspend fun allow(context: Context) {
+        val s = _state.value as? UpdateState.Waiting ?: return
+        when {
+            !canInstall(context) -> openInstallSetting(context)
+            !s.forPermission && confirm != null -> runCatching { context.startActivity(confirm!!.withNewTask(context)) }
+                .onFailure { update(context, s.release) }
+            else -> update(context, s.release)
+        }
+    }
+
+    private fun openInstallSetting(context: Context) {
+        if (Build.VERSION.SDK_INT < 26) return
+        val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+        runCatching { context.startActivity(settings.withNewTask(context)) }
+            .onFailure { runCatching { context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).withNewTask(context)) } }
+    }
+
+    private fun Intent.withNewTask(context: Context) = if (context is Activity) this else Intent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    /** Android wants the user to confirm: show its prompt and wait. */
+    internal fun awaitUser(context: Context, prompt: Intent) {
+        confirm = prompt
+        val release = (_state.value as? UpdateState.Installing)?.release ?: (_state.value as? UpdateState.Waiting)?.release
+        if (release != null) _state.value = UpdateState.Waiting(release, forPermission = false)
+        runCatching { context.startActivity(Intent(prompt).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+
+    /** Lets the app be used again after a failed update ("Not now"). */
+    fun dismiss() {
+        if (_state.value is UpdateState.Failed || _state.value is UpdateState.Waiting) _state.value = UpdateState.None
+    }
+
+    internal fun installFailed(context: Context, message: String) {
+        reopenMarker(context).delete()
+        confirm = null
+        val r = (_state.value as? UpdateState.Installing)?.release ?: (_state.value as? UpdateState.Waiting)?.release ?: return
         _state.value = UpdateState.Failed(r, message)
     }
 
