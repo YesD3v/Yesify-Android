@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Search
@@ -200,6 +201,19 @@ fun YesifyApp(vm: MainViewModel) {
 @Composable
 private fun ImportSheet(vm: MainViewModel) {
     val ui by vm.import.collectAsStateWithLifecycle()
+    val jobs by vm.importJobs.collectAsStateWithLifecycle()
+    val job = jobs.firstOrNull { it.key == ui.watching }
+    // Android 13+: ask once to show notifications, so a finished import can say so.
+    val askNotify = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
+    ) { vm.runImport() }
+    val context = LocalContext.current
+    fun startImport() {
+        val needs = Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (needs && com.yesd3v.yesify.data.Spotify.parseLink(ui.link) != null) askNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        else vm.runImport()
+    }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     // A Spotify link already copied fills itself in.
     androidx.compose.runtime.LaunchedEffect(ui.open) {
@@ -228,7 +242,7 @@ private fun ImportSheet(vm: MainViewModel) {
                 Text("Import from Spotify", fontWeight = FontWeight.Black, fontSize = 24.sp)
                 Text("Paste a link to a public playlist, album or song. Its songs are found on YouTube Music and saved to your Library.",
                     color = Glass.TextDim, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
-                AnimatedContent(ui.running, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) using SizeTransform(clip = false) }, label = "importStage") { running ->
+                AnimatedContent(ui.watching != null, transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(150)) using SizeTransform(clip = false) }, label = "importStage") { running ->
                     if (!running) Column {
                         androidx.compose.material3.TextField(
                             ui.link, vm::onImportLink, singleLine = true, placeholder = { Text("open.spotify.com/playlist/…") },
@@ -238,7 +252,7 @@ private fun ImportSheet(vm: MainViewModel) {
                                 focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, cursorColor = Color.White,
                             ),
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Go),
-                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { vm.runImport() }),
+                            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { startImport() }),
                             modifier = Modifier.fillMaxWidth(),
                         )
                         AnimatedVisibility(ui.error != null) {
@@ -249,23 +263,31 @@ private fun ImportSheet(vm: MainViewModel) {
                                 @Suppress("DEPRECATION")
                                 clipboard.getText()?.text?.let(vm::onImportLink)
                             }
-                            PillButton("Import", Icons.Rounded.Download, true, Modifier.weight(1f)) { vm.runImport() }
+                            PillButton("Import", Icons.Rounded.Download, true, Modifier.weight(1f)) { startImport() }
                         }
                     } else Column {
-                        Text(ui.stage.orEmpty(), fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        val f = if (ui.total > 0) ui.done.toFloat() / ui.total else 0f
+                        job?.name?.let { Text(it, fontWeight = FontWeight.Black, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        Text(job?.stage.orEmpty(), fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Glass.TextDim)
+                        val total = job?.total ?: 0
+                        val done = job?.done ?: 0
+                        val f = if (total > 0) done.toFloat() / total else 0f
                         val shown by animateFloatAsState(f, tween(300), label = "importProgress")
-                        if (ui.total > 0) {
+                        if (total > 0) {
                             androidx.compose.material3.LinearProgressIndicator(
                                 progress = { shown }, color = Color.White, trackColor = Color.White.copy(alpha = 0.18f),
                                 modifier = Modifier.fillMaxWidth().padding(top = 14.dp).height(6.dp).clip(CircleShape),
                             )
-                            Text("${ui.done} of ${ui.total} songs", color = Glass.TextDim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+                            Text("$done of $total songs", color = Glass.TextDim, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
                         } else androidx.compose.material3.LinearProgressIndicator(
                             color = Color.White, trackColor = Color.White.copy(alpha = 0.18f),
                             modifier = Modifier.fillMaxWidth().padding(top = 14.dp).height(6.dp).clip(CircleShape),
                         )
-                        PillButton("Cancel", Icons.Rounded.Close, false, Modifier.fillMaxWidth().padding(top = 16.dp)) { vm.dismissImport() }
+                        Text("You can leave this: the import carries on in the background and you'll get a notification when it's done.",
+                            color = Glass.TextDim, fontSize = 13.sp, modifier = Modifier.padding(top = 14.dp))
+                        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            PillButton("Cancel", Icons.Rounded.Close, false, Modifier.weight(1f)) { ui.watching?.let(vm::cancelImport) }
+                            PillButton("Hide", Icons.Rounded.KeyboardArrowDown, true, Modifier.weight(1f)) { vm.dismissImport() }
+                        }
                     }
                 }
             }

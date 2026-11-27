@@ -197,6 +197,7 @@ fun LibraryScreen(vm: MainViewModel) {
     val saved by vm.saved.collectAsStateWithLifecycle()
     val history by vm.library.history.collectAsStateWithLifecycle()
     val downloaded by vm.downloads.tracks.collectAsStateWithLifecycle()
+    val importing by vm.importJobs.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf<ItemKind?>(null) }
     val shown = saved.filter { filter == null || it.kind == filter }
     val recent = history.map { it.track }.distinctBy { it.videoId }.take(20)
@@ -216,6 +217,20 @@ fun LibraryScreen(vm: MainViewModel) {
                         Icon(Icons.Rounded.DownloadForOffline, null, tint = Color.White)
                     }
                 }) { vm.openDownloads() }
+                // Imports running in the background, with how far along they are.
+                importing.filter { it.kind != "track" }.forEach { job ->
+                    androidx.compose.runtime.key(job.key) {
+                        val f by animateFloatAsState(if (job.total > 0) job.done.toFloat() / job.total else 0f, label = "importRow")
+                        LibraryRow(job.name ?: "Importing from Spotify",
+                            if (job.total > 0) "Importing \u00b7 ${job.done} of ${job.total} songs" else "Reading from Spotify\u2026", {
+                                Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Glass.FillStrong), Alignment.Center) {
+                                    if (job.total > 0) CircularProgressIndicator(progress = { f }, color = Color.White, trackColor = Color.White.copy(alpha = 0.2f),
+                                        strokeWidth = 3.dp, modifier = Modifier.size(28.dp))
+                                    else CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(28.dp))
+                                }
+                            }) { }
+                    }
+                }
                 LibraryRow("Import from Spotify", "Paste a playlist, album or song link", {
                     Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Glass.FillStrong), Alignment.Center) { Icon(Icons.Rounded.Link, null, tint = Color.White) }
                 }) { vm.showImport() }

@@ -14,6 +14,13 @@ data class Listen(val track: Track, val atMs: Long, val listenedMs: Long)
  * played (for Home's Recently played, mixes and stats). Stored as JSON in the app's own folder.
  */
 class Library(dir: File) {
+    companion object {
+        @Volatile private var shared: Library? = null
+
+        /** The one library of the app (screens and background imports share it). */
+        fun get(dir: File): Library = shared ?: synchronized(this) { shared ?: Library(dir).also { shared = it } }
+    }
+
     private val file = File(dir, "library.json")
     private val homeFile = File(dir, "home.json")
 

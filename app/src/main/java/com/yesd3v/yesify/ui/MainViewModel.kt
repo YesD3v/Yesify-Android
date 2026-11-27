@@ -12,6 +12,8 @@ import com.yesd3v.yesify.data.HomeItem
 import com.yesd3v.yesify.data.HomeSection
 import com.yesd3v.yesify.data.ItemKind
 import com.yesd3v.yesify.data.Downloads
+import com.yesd3v.yesify.data.ImportResult
+import com.yesd3v.yesify.data.Importer
 import com.yesd3v.yesify.data.Library
 import com.yesd3v.yesify.data.LyricLine
 import com.yesd3v.yesify.data.Lyrics
@@ -102,14 +104,11 @@ data class LyricsUi(val videoId: String? = null, val loading: Boolean = false, v
 
 enum class NowPlayingMode { Cover, Lyrics, Queue }
 
-/** The Spotify import sheet: the pasted link, then reading it and finding its songs. */
+/** The Spotify import sheet: the pasted link, then the import it started ([watching], a key of [Importer.jobs]). */
 data class ImportUi(
     val open: Boolean = false,
     val link: String = "",
-    val running: Boolean = false,
-    val stage: String? = null,
-    val done: Int = 0,
-    val total: Int = 0,
+    val watching: String? = null,
     val error: String? = null,
 )
 
@@ -117,9 +116,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     companion object { const val DOWNLOADS = "downloads" }
 
     private val music = YouTubeMusic()
+    init { Importer.init(app) }
     private val lyricsService = Lyrics()
-    val library = Library(app.filesDir)
-    private val spotify = Spotify(app.filesDir, music)
+    val library = Library.get(app.filesDir)
     val downloads = Downloads.apply { init(app.filesDir) }
     private var controller: MediaController? = null
 
@@ -229,15 +228,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _import = MutableStateFlow(ImportUi())
     val import: StateFlow<ImportUi> = _import
-    private var importJob: Job? = null
+    /** Imports running in the background. */
+    val importJobs = Importer.jobs
 
-    fun showImport(link: String = "") { if (!_import.value.running) _import.value = ImportUi(open = true, link = link) }
+    fun showImport(link: String = "") { _import.value = ImportUi(open = true, link = link) }
     fun onImportLink(text: String) { _import.value = _import.value.copy(link = text, error = null) }
-    fun dismissImport() { importJob?.cancel(); _import.value = ImportUi() }
+
+    /** Closes the sheet. An import it started carries on in the background and notifies when done. */
+    fun dismissImport() { _import.value = ImportUi() }
+
+    fun cancelImport(key: String) {
+        Importer.cancel(key)
+        if (_import.value.watching == key) _import.value = ImportUi()
+    }
 
     /**
-     * Reads the Spotify playlist, album or song, finds its songs on YouTube Music and puts it in the
-     * Library (a song just plays).
+     * Starts importing the pasted Spotify playlist, album or song. It runs app-wide: the sheet shows
+     * its progress, but closing the sheet (or leaving Yesify) doesn't stop it.
      */
     fun runImport() {
         val (kind, id) = Spotify.parseLink(_import.value.link) ?: run {
@@ -248,29 +255,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _import.value = _import.value.copy(error = "Spotify $kind links can't be imported. Try a playlist, album or song.")
             return
         }
-        importJob?.cancel()
-        importJob = viewModelScope.launch {
-            _import.value = _import.value.copy(running = true, error = null, stage = "Reading from Spotify…", done = 0, total = 0)
-            try {
-                val c = spotify.collection(kind, id)
-                if (c.tracks.isEmpty()) error("That $kind has no songs.")
-                _import.value = _import.value.copy(stage = "Finding songs on YouTube Music…", total = c.tracks.size)
-                val songs = spotify.match(c.tracks) { n -> _import.value = _import.value.copy(done = n) }
-                if (songs.isEmpty()) error("Couldn't find any of its songs on YouTube Music.")
-                _import.value = ImportUi()
-                if (kind == "track") { playSong(songs[0]); return@launch }
-                val missing = c.tracks.size - songs.size
-                val item = HomeItem(
-                    if (kind == "album") ItemKind.Album else ItemKind.Playlist, c.name,
-                    listOf(c.owner, "${songs.size} songs", if (missing > 0) "$missing not found" else null).filter { !it.isNullOrEmpty() }.joinToString(" · "),
-                    id = "sp:$kind:$id", imageUrl = c.imageUrl ?: songs.first().imageUrl, tracks = songs,
-                )
-                library.addImported(item)
-                if (_tab.value != Tab.Library) selectTab(Tab.Library)
-                openItem(item)
-            } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                _import.value = _import.value.copy(running = false, stage = null, error = e.message ?: "Import failed")
-            }
+        _import.value = _import.value.copy(watching = Importer.start(kind, id), error = null)
+    }
+
+    /** Opens a playlist or album in the Library (a "finished" notification was tapped, or the sheet was watching). */
+    fun openSaved(id: String) {
+        val item = library.saved.value.firstOrNull { it.id == id } ?: return
+        _nowPlaying.value = false
+        _tab.value = Tab.Library
+        stacks.getValue(Tab.Library).value = emptyList()
+        openItem(item)
+    }
+
+    private suspend fun onImportResult(r: ImportResult) {
+        val watching = _import.value.watching == r.key
+        when (r) {
+            is ImportResult.Song -> { if (watching) _import.value = ImportUi(); playSong(r.track) }
+            is ImportResult.Saved -> if (watching) { _import.value = ImportUi(); r.item.id?.let(::openSaved) }
+            is ImportResult.Failed -> if (watching) _import.value = _import.value.copy(watching = null, error = r.message)
         }
     }
 
@@ -565,6 +567,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         loadHome()
+        viewModelScope.launch { Importer.results.collect { onImportResult(it) } }
         // An open Downloads page follows along as songs finish or are removed.
         viewModelScope.launch {
             Downloads.tracks.collect { list ->
