@@ -193,6 +193,8 @@ fun YesifyApp(vm: MainViewModel) {
             }
 
             ImportSheet(vm)
+            PlaylistDialogs(vm)
+            ToastHost(vm)
             UpdateScreen()
         }
     }

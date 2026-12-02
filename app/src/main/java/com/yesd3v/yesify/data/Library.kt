@@ -30,6 +30,10 @@ class Library(dir: File) {
     private val _saved = MutableStateFlow<List<HomeItem>>(emptyList())
     val saved: StateFlow<List<HomeItem>> = _saved
 
+    private val _playlists = MutableStateFlow<List<UserPlaylist>>(emptyList())
+    /** Playlists you made, newest first. */
+    val playlists: StateFlow<List<UserPlaylist>> = _playlists
+
     private val _history = MutableStateFlow<List<Listen>>(emptyList())
     val history: StateFlow<List<Listen>> = _history
 
@@ -63,6 +67,45 @@ class Library(dir: File) {
     fun addImported(item: HomeItem) {
         _saved.value = listOf(item) + _saved.value.filter { it.id != item.id }
         save()
+    }
+
+    // ---------------------------------------------------------------- your playlists
+
+    fun playlist(id: String?) = _playlists.value.firstOrNull { it.id == id }
+
+    fun createPlaylist(name: String): UserPlaylist {
+        val pl = UserPlaylist(UserPlaylist.PREFIX + java.util.UUID.randomUUID().toString().take(12), name.trim().ifEmpty { "My playlist" })
+        _playlists.value = listOf(pl) + _playlists.value
+        save()
+        return pl
+    }
+
+    private fun edit(id: String, f: (UserPlaylist) -> UserPlaylist) {
+        _playlists.value = _playlists.value.map { if (it.id == id) f(it) else it }
+        save()
+    }
+
+    fun renamePlaylist(id: String, name: String) = edit(id) { it.copy(name = name.trim().ifEmpty { it.name }) }
+
+    fun deletePlaylist(id: String) {
+        _playlists.value = _playlists.value.filter { it.id != id }
+            .map { pl -> pl.copy(entries = pl.entries.filter { e -> e.id != id }) } // and wherever it was added
+        save()
+    }
+
+    /** Adds [entry] at the end. False when it's already there (or is the playlist itself). */
+    fun addTo(id: String, entry: HomeItem): Boolean {
+        val pl = playlist(id) ?: return false
+        if (entry.id == id || pl.entries.any { it.entryKey == entry.entryKey }) return false
+        edit(id) { it.copy(entries = it.entries + entry) }
+        return true
+    }
+
+    fun removeEntry(id: String, index: Int) = edit(id) { pl -> pl.copy(entries = pl.entries.filterIndexed { i, _ -> i != index }) }
+
+    fun moveEntry(id: String, from: Int, to: Int) = edit(id) { pl ->
+        if (from !in pl.entries.indices || to !in pl.entries.indices) pl
+        else pl.copy(entries = pl.entries.toMutableList().apply { add(to, removeAt(from)) })
     }
 
     // ---------------------------------------------------------------- listening history
@@ -133,6 +176,7 @@ class Library(dir: File) {
             val o = JSONObject(file.readText())
             _liked.value = o.optJSONArray("liked")?.objects()?.map { Track.fromJson(it) } ?: emptyList()
             _saved.value = o.optJSONArray("saved")?.objects()?.map { HomeItem.fromJson(it) } ?: emptyList()
+            _playlists.value = o.optJSONArray("playlists")?.objects()?.map { UserPlaylist.fromJson(it) } ?: emptyList()
             _history.value = o.optJSONArray("history")?.objects()?.map {
                 Listen(Track.fromJson(it.getJSONObject("t")), it.optLong("at"), it.optLong("ms"))
             } ?: emptyList()
@@ -144,11 +188,12 @@ class Library(dir: File) {
         val o = JSONObject()
             .put("liked", JSONArray().also { a -> _liked.value.forEach { a.put(it.toJson()) } })
             .put("saved", JSONArray().also { a -> _saved.value.forEach { a.put(it.toJson()) } })
+            .put("playlists", JSONArray().also { a -> _playlists.value.forEach { a.put(it.toJson()) } })
             .put("history", JSONArray().also { a -> _history.value.forEach { a.put(JSONObject().put("t", it.track.toJson()).put("at", it.atMs).put("ms", it.listenedMs)) } })
         try {
             val tmp = File(file.parentFile, "library.json.tmp")
             tmp.writeText(o.toString())
-            tmp.renameTo(file)
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
         } catch (_: Exception) { /* kept in memory */ }
     }
 }

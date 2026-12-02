@@ -88,6 +88,10 @@ import com.yesd3v.yesify.data.HomeItem
 import com.yesd3v.yesify.data.HomeSection
 import com.yesd3v.yesify.data.ItemKind
 import com.yesd3v.yesify.data.Track
+import com.yesd3v.yesify.data.UserPlaylist
+import com.yesd3v.yesify.data.asEntry
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.LibraryAdd
 
 /** Room left under scrolling content for the floating mini player and tab bar. */
 val BottomChrome = 168.dp
@@ -133,15 +137,17 @@ fun SectionHeader(title: String, subtitle: String = "", onMore: (() -> Unit)? = 
 
 /** A row of tiles, songs as a short list, or genres as chips: whatever the section is. */
 @Composable
-fun SectionView(section: HomeSection, onItem: (HomeItem) -> Unit, onMore: () -> Unit, songMenu: SongMenuActions? = null, playingId: String? = null) {
-    Column(Modifier.riseIn()) { SectionBody(section, onItem, onMore, songMenu, playingId) }
+fun SectionView(section: HomeSection, onItem: (HomeItem) -> Unit, onMore: () -> Unit, songMenu: SongMenuActions? = null, playingId: String? = null,
+                itemMenu: ItemMenuActions? = null) {
+    Column(Modifier.riseIn()) { SectionBody(section, onItem, onMore, songMenu, playingId, itemMenu) }
 }
 
 @Composable
-private fun SectionBody(section: HomeSection, onItem: (HomeItem) -> Unit, onMore: () -> Unit, songMenu: SongMenuActions?, playingId: String?) {
+private fun SectionBody(section: HomeSection, onItem: (HomeItem) -> Unit, onMore: () -> Unit, songMenu: SongMenuActions?, playingId: String?,
+                        itemMenu: ItemMenuActions?) {
     SectionHeader(section.title, section.subtitle, if (section.moreId != null) onMore else null)
     when {
-        section.asChips -> ChipGrid(section.items, onItem)
+        section.asChips -> ChipGrid(section.items, onItem, itemMenu)
         section.asList -> {
             // Songs four to a column, swiped sideways, like Apple Music's song shelves.
             val columns = section.items.chunked(4)
@@ -157,19 +163,31 @@ private fun SectionBody(section: HomeSection, onItem: (HomeItem) -> Unit, onMore
             }
         }
         else -> LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            itemsIndexed(section.items, key = { _, it -> it.key }) { i, it -> Tile(it, index = i) { onItem(it) } }
+            itemsIndexed(section.items, key = { _, it -> it.key }) { i, it -> Tile(it, index = i, menu = itemMenu) { onItem(it) } }
         }
     }
 }
 
 @Composable
-fun Tile(item: HomeItem, size: Dp = 156.dp, index: Int = 0, onClick: () -> Unit) {
+fun Tile(
+    item: HomeItem,
+    size: Dp = 156.dp,
+    index: Int = 0,
+    menu: ItemMenuActions? = null,
+    /** What the menu acts on, when it isn't the tile itself (a station tile stands for a radio). */
+    target: HomeItem = item,
+    cover: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit,
+) {
     val round = item.kind == ItemKind.Artist
-    Column(Modifier.riseIn(index).width(size).bounceClick(0.94f, onClick = onClick)) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Column(Modifier.riseIn(index).width(size).bounceClick(0.94f, onLongClick = menu?.let { { menuOpen = true } }, onClick = onClick)) {
         Box {
-            Cover(item.imageUrl, size, shape = if (round) CircleShape else RoundedCornerShape(12.dp),
+            if (cover != null) cover()
+            else Cover(item.imageUrl, size, shape = if (round) CircleShape else RoundedCornerShape(12.dp),
                 placeholder = when (item.kind) { ItemKind.Artist -> Icons.Rounded.Person; ItemKind.Album -> Icons.Rounded.Album; else -> Icons.Rounded.MusicNote })
             if (item.kind == ItemKind.Mix) MixBadge(item.title, Modifier.align(Alignment.BottomStart))
+            if (menu != null) ItemMenu(target, menu, menuOpen) { menuOpen = false }
         }
         Spacer(Modifier.height(8.dp))
         Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -190,24 +208,26 @@ private fun MixBadge(title: String, modifier: Modifier) {
 }
 
 @Composable
-fun ChipGrid(items: List<HomeItem>, onItem: (HomeItem) -> Unit) {
+fun ChipGrid(items: List<HomeItem>, onItem: (HomeItem) -> Unit, menu: ItemMenuActions? = null) {
     // Two rows that scroll sideways: genres and moods with their colour stripe.
     val rows = items.chunked((items.size + 1) / 2).let { if (it.size == 1) it else it.take(2) }
     val cols = (0 until (rows.maxOfOrNull { it.size } ?: 0)).map { c -> rows.mapNotNull { it.getOrNull(c) } }
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items(cols) { col ->
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { col.forEach { Chip(it) { onItem(it) } } }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { col.forEach { Chip(it, menu = menu) { onItem(it) } } }
         }
     }
 }
 
 @Composable
-fun Chip(item: HomeItem, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun Chip(item: HomeItem, modifier: Modifier = Modifier, menu: ItemMenuActions? = null, onClick: () -> Unit) {
     val stripe = item.color?.let { Color(it.toInt()) } ?: Color.White
+    var menuOpen by remember { mutableStateOf(false) }
     Row(
-        modifier.width(170.dp).height(54.dp).bounceClick(0.93f, onClick = onClick).glass(14.dp),
+        modifier.width(170.dp).height(54.dp).bounceClick(0.93f, onLongClick = menu?.let { { menuOpen = true } }, onClick = onClick).glass(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (menu != null) Box { ItemMenu(item, menu, menuOpen) { menuOpen = false } }
         Box(Modifier.width(6.dp).fillMaxHeight().background(stripe))
         Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp))
     }
@@ -224,6 +244,7 @@ class SongMenuActions(
     val goToAlbum: (Track) -> Unit,
     val download: (Track) -> Unit = {},
     val removeDownload: (Track) -> Unit = {},
+    val playlists: PlaylistActions? = null,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -304,15 +325,22 @@ fun SongRow(
 
 @Composable
 fun SongMenu(track: Track, menu: SongMenuActions, open: Boolean, onDismiss: () -> Unit) {
-    DropdownMenu(open, onDismissRequest = onDismiss, containerColor = Color(0xF0202028), shape = RoundedCornerShape(16.dp)) {
+    var picking by remember { mutableStateOf(false) }
+    val close = { picking = false; onDismiss() }
+    DropdownMenu(open, onDismissRequest = close, containerColor = Color(0xF0202028), shape = RoundedCornerShape(16.dp)) {
+        if (picking && menu.playlists != null) {
+            PlaylistPickerItems(track.asEntry(), menu.playlists, onBack = { picking = false }, onDone = close)
+            return@DropdownMenu
+        }
         @Composable
         fun item(label: String, icon: ImageVector, action: () -> Unit) = DropdownMenuItem(
             text = { Text(label, fontWeight = FontWeight.SemiBold) },
             leadingIcon = { Icon(icon, null, tint = Color.White) },
-            onClick = { onDismiss(); action() },
+            onClick = { close(); action() },
         )
         item("Play next", Icons.AutoMirrored.Rounded.QueueMusic) { menu.playNext(track) }
         item("Add to queue", Icons.AutoMirrored.Rounded.PlaylistAdd) { menu.addToQueue(track) }
+        if (menu.playlists != null) AddToPlaylistItem { picking = true }
         item("Start radio", Icons.Rounded.Radio) { menu.startRadio(track) }
         val liked = menu.isLiked(track)
         item(if (liked) "Remove from Liked Songs" else "Add to Liked Songs", if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder) { menu.toggleLike(track) }
@@ -322,6 +350,59 @@ fun SongMenu(track: Track, menu: SongMenuActions, open: Boolean, onDismiss: () -
         else item("Download", Icons.Rounded.Download) { menu.download(track) }
     }
 }
+
+/** What holding down a tile (an album, playlist, artist, radio, song...) can do. */
+class ItemMenuActions(
+    val songs: SongMenuActions,
+    val play: (HomeItem) -> Unit,
+    val isSaved: (HomeItem) -> Boolean,
+    val toggleSave: (HomeItem) -> Unit,
+    val deletePlaylist: (String) -> Unit,
+)
+
+@Composable
+fun ItemMenu(item: HomeItem, menu: ItemMenuActions, open: Boolean, onDismiss: () -> Unit) {
+    var picking by remember { mutableStateOf(false) }
+    val close = { picking = false; onDismiss() }
+    val playlists = menu.songs.playlists
+    DropdownMenu(open, onDismissRequest = close, containerColor = Color(0xF0202028), shape = RoundedCornerShape(16.dp)) {
+        if (picking && playlists != null) {
+            PlaylistPickerItems(item.asEntry(), playlists, onBack = { picking = false }, onDone = close)
+            return@DropdownMenu
+        }
+        @Composable
+        fun entry(label: String, icon: ImageVector, action: () -> Unit) = DropdownMenuItem(
+            text = { Text(label, fontWeight = FontWeight.SemiBold) },
+            leadingIcon = { Icon(icon, null, tint = Color.White) },
+            onClick = { close(); action() },
+        )
+        val track = if (item.kind == ItemKind.Track) item.tracks?.getOrNull(item.index) else null
+        when {
+            track != null -> {
+                entry("Play next", Icons.AutoMirrored.Rounded.QueueMusic) { menu.songs.playNext(track) }
+                entry("Add to queue", Icons.AutoMirrored.Rounded.PlaylistAdd) { menu.songs.addToQueue(track) }
+            }
+            item.kind == ItemKind.Radio -> entry("Play radio", Icons.Rounded.Radio) { menu.play(item) }
+        }
+        if (playlists != null) AddToPlaylistItem { picking = true }
+        if (track != null) entry("Start radio", Icons.Rounded.Radio) { menu.songs.startRadio(track) }
+        val own = UserPlaylist.isOwn(item.id)
+        if (!own && item.id != null && item.kind in setOf(ItemKind.Album, ItemKind.Playlist, ItemKind.Artist)) {
+            val saved = menu.isSaved(item)
+            entry(if (saved) "Remove from Library" else "Save to Library", if (saved) Icons.Rounded.RemoveCircleOutline else Icons.Rounded.LibraryAdd) { menu.toggleSave(item) }
+        }
+        if (own) entry("Delete playlist", Icons.Rounded.Delete) { menu.deletePlaylist(item.id!!) }
+    }
+}
+
+/** "Add to playlist ›": turns the menu into the list of your playlists. */
+@Composable
+fun AddToPlaylistItem(onClick: () -> Unit) = DropdownMenuItem(
+    text = { Text("Add to playlist", fontWeight = FontWeight.SemiBold) },
+    leadingIcon = { Icon(Icons.AutoMirrored.Rounded.PlaylistAdd, null, tint = Color.White) },
+    trailingIcon = { Icon(Icons.Rounded.ChevronRight, null, tint = Glass.TextDim) },
+    onClick = onClick,
+)
 
 @Composable
 fun ExplicitBadge() {

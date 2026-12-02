@@ -93,19 +93,44 @@ import com.yesd3v.yesify.data.HomeSection
 import com.yesd3v.yesify.data.ItemKind
 import com.yesd3v.yesify.data.Library
 import com.yesd3v.yesify.data.MusicPage
+import com.yesd3v.yesify.data.Radios
+import com.yesd3v.yesify.data.UserPlaylist
+import com.yesd3v.yesify.data.entryKey
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 
 @Composable
-fun rememberSongMenu(vm: MainViewModel) = SongMenuActions(
-    playNext = vm::playNext,
-    addToQueue = vm::addToQueue,
-    startRadio = { vm.startRadio(it) },
-    toggleLike = vm::toggleLike,
-    isLiked = { vm.library.isLiked(it.videoId) },
-    goToArtist = vm::openArtist,
-    goToAlbum = vm::openAlbum,
-    download = { vm.download(listOf(it)) },
-    removeDownload = { vm.removeDownloads(listOf(it)) },
-)
+fun rememberSongMenu(vm: MainViewModel): SongMenuActions {
+    val mine by vm.playlists.collectAsStateWithLifecycle()
+    return SongMenuActions(
+        playNext = vm::playNext,
+        addToQueue = vm::addToQueue,
+        startRadio = { vm.startRadio(it) },
+        toggleLike = vm::toggleLike,
+        isLiked = { vm.library.isLiked(it.videoId) },
+        goToArtist = vm::openArtist,
+        goToAlbum = vm::openAlbum,
+        download = { vm.download(listOf(it)) },
+        removeDownload = { vm.removeDownloads(listOf(it)) },
+        playlists = PlaylistActions(mine, vm::addToPlaylist, { vm.newPlaylist(it) }),
+    )
+}
+
+/** Holding down a tile: add it to a playlist, save it, start it... */
+@Composable
+fun rememberItemMenu(vm: MainViewModel): ItemMenuActions {
+    val songs = rememberSongMenu(vm)
+    return ItemMenuActions(
+        songs = songs,
+        play = vm::openItem,
+        isSaved = vm::isSaved,
+        toggleSave = vm::toggleSave,
+        deletePlaylist = { id -> vm.library.playlist(id)?.let(vm::askDeletePlaylist) },
+    )
+}
 
 // ==================================================================== Home
 
@@ -114,6 +139,7 @@ fun HomeScreen(vm: MainViewModel) {
     val home by vm.home.collectAsStateWithLifecycle()
     val player by vm.player.collectAsStateWithLifecycle()
     val menu = rememberSongMenu(vm)
+    val itemMenu = rememberItemMenu(vm)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChrome)) {
         item {
             Column(Modifier.statusBarsPadding()) {
@@ -131,7 +157,7 @@ fun HomeScreen(vm: MainViewModel) {
                 style = MaterialTheme.typography.bodyMedium, color = Glass.TextDim, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         }
         items(home.sections, key = { "h:" + it.title }) { s ->
-            SectionView(s, vm::openItem, { vm.openMore(s) }, menu, player.track?.videoId)
+            SectionView(s, vm::openItem, { vm.openMore(s) }, menu, player.track?.videoId, itemMenu)
         }
     }
 }
@@ -177,6 +203,7 @@ fun ExploreScreen(vm: MainViewModel) {
     val error by vm.exploreError.collectAsStateWithLifecycle()
     val player by vm.player.collectAsStateWithLifecycle()
     val menu = rememberSongMenu(vm)
+    val itemMenu = rememberItemMenu(vm)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChrome)) {
         item { LargeTitle("Explore", Modifier.statusBarsPadding()) }
         item {
@@ -185,7 +212,7 @@ fun ExploreScreen(vm: MainViewModel) {
         }
         error?.let { item { Message(it, Modifier.clickable { vm.loadExplore() }) } }
         if (sections.isEmpty() && error == null) item { SkeletonRows() }
-        items(sections, key = { "e:" + it.title }) { s -> SectionView(s, vm::openItem, { vm.openMore(s) }, menu, player.track?.videoId) }
+        items(sections, key = { "e:" + it.title }) { s -> SectionView(s, vm::openItem, { vm.openMore(s) }, menu, player.track?.videoId, itemMenu) }
     }
 }
 
@@ -198,8 +225,11 @@ fun LibraryScreen(vm: MainViewModel) {
     val history by vm.library.history.collectAsStateWithLifecycle()
     val downloaded by vm.downloads.tracks.collectAsStateWithLifecycle()
     val importing by vm.importJobs.collectAsStateWithLifecycle()
+    val mine by vm.playlists.collectAsStateWithLifecycle()
+    val itemMenu = rememberItemMenu(vm)
     var filter by rememberSaveable { mutableStateOf<ItemKind?>(null) }
     val shown = saved.filter { filter == null || it.kind == filter }
+    val mineShown = if (filter == null || filter == ItemKind.Playlist) mine else emptyList()
     val recent = history.map { it.track }.distinctBy { it.videoId }.take(20)
 
     LazyVerticalGrid(GridCells.Adaptive(156.dp), Modifier.fillMaxSize(),
@@ -208,6 +238,11 @@ fun LibraryScreen(vm: MainViewModel) {
         item(span = { GridItemSpan(maxLineSpan) }) { LargeTitle("Library", Modifier.statusBarsPadding().offset(x = (-16).dp)) }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LibraryRow("New playlist", "Songs, radios, albums and playlists, together", {
+                    Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Brush.linearGradient(listOf(Color(0xFF3B2A7A), Color(0xFF7A2A5E)))), Alignment.Center) {
+                        Icon(Icons.Rounded.Add, null, tint = Color.White)
+                    }
+                }) { vm.newPlaylist() }
                 LibraryRow("Liked Songs", "${liked.size} ${if (liked.size == 1) "song" else "songs"}", { LikedCover(52.dp) }) { vm.openLiked() }
                 if (recent.isNotEmpty()) LibraryRow("Recently played", "${recent.size} songs", {
                     Box(Modifier.size(52.dp).clip(RoundedCornerShape(10.dp)).background(Glass.FillStrong), Alignment.Center) { Icon(Icons.Rounded.History, null, tint = Color.White) }
@@ -248,10 +283,14 @@ fun LibraryScreen(vm: MainViewModel) {
                 }
             }
         }
-        if (shown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-            Message("Albums, playlists and artists you save show up here. Tap + on their page to save one.")
+        if (shown.isEmpty() && mineShown.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            Message("Albums, playlists and artists you save show up here. Tap + on their page to save one, or make your own with New playlist.")
         }
-        gridItemsIndexed(shown, key = { _, it -> "l:" + it.key }) { i, item -> Tile(item, 156.dp, i) { vm.openItem(item) } }
+        gridItemsIndexed(mineShown, key = { _, it -> "u:" + it.id }) { i, pl ->
+            val tile = HomeItem(ItemKind.Playlist, pl.name, summary(pl), pl.id)
+            Tile(tile, 156.dp, i, menu = itemMenu, cover = { PlaylistCover(pl, 156.dp, 12.dp) }) { vm.openUserPlaylist(pl) }
+        }
+        gridItemsIndexed(shown, key = { _, it -> "l:" + it.key }) { i, item -> Tile(item, 156.dp, i + mineShown.size, menu = itemMenu) { vm.openItem(item) } }
     }
 }
 
@@ -284,6 +323,7 @@ fun SearchScreen(vm: MainViewModel) {
     val search by vm.search.collectAsStateWithLifecycle()
     val player by vm.player.collectAsStateWithLifecycle()
     val menu = rememberSongMenu(vm)
+    val itemMenu = rememberItemMenu(vm)
     val focus = LocalFocusManager.current
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChrome)) {
@@ -334,7 +374,7 @@ fun SearchScreen(vm: MainViewModel) {
                     item(key = "r:$title") {
                         SectionHeader(title)
                         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            itemsIndexed(list, key = { _, it -> it.key }) { i, it -> Tile(it, 140.dp, i) { vm.openItem(it) } }
+                            itemsIndexed(list, key = { _, it -> it.key }) { i, it -> Tile(it, 140.dp, i, menu = itemMenu) { vm.openItem(it) } }
                         }
                     }
                 }
@@ -378,15 +418,17 @@ private fun CategoryGrid(items: List<HomeItem>, onItem: (HomeItem) -> Unit) {
 
 @Composable
 fun PageScreen(state: PageState, vm: MainViewModel) {
+    if (UserPlaylist.isOwn(state.request.id)) { UserPlaylistScreen(state.request.id!!, vm); return }
     val player by vm.player.collectAsStateWithLifecycle()
     val saved by vm.saved.collectAsStateWithLifecycle()
     val menu = rememberSongMenu(vm)
+    val itemMenu = rememberItemMenu(vm)
     val r = state.request
     val page = state.page
 
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChrome)) {
-            item { PageHeader(r, page, saved.any { it.id == page?.id && page?.id != null }, vm) }
+            item { PageHeader(r, page, saved.any { it.id == page?.id && page?.id != null }, vm, itemMenu) }
             when {
                 state.error != null -> item { Message(state.error) }
                 page == null -> item { Box(Modifier.fillMaxWidth().padding(40.dp), Alignment.Center) { CircularProgressIndicator(color = Color.White) } }
@@ -405,7 +447,7 @@ fun PageScreen(state: PageState, vm: MainViewModel) {
                             modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth().glass(18.dp).padding(16.dp))
                     }
                     items(page.sections, key = { "ps:" + it.title + it.items.size }) { s ->
-                        SectionView(s, vm::openItem, { vm.openMore(s) }, menu, player.track?.videoId)
+                        SectionView(s, vm::openItem, { vm.openMore(s) }, menu, player.track?.videoId, itemMenu)
                     }
                 }
             }
@@ -418,10 +460,16 @@ fun PageScreen(state: PageState, vm: MainViewModel) {
 }
 
 @Composable
-private fun PageHeader(r: PageRequest, page: MusicPage?, isSaved: Boolean, vm: MainViewModel) {
+private fun PageHeader(r: PageRequest, page: MusicPage?, isSaved: Boolean, vm: MainViewModel, itemMenu: ItemMenuActions) {
     val title = page?.title?.ifEmpty { null } ?: r.title
     val subtitle = page?.subtitle?.ifEmpty { null } ?: r.subtitle
     val image = page?.imageUrl ?: r.imageUrl
+    // Holding the cover: add this album, playlist, artist or mix to a playlist of yours.
+    val self = HomeItem(page?.kind ?: r.kind, title, subtitle, page?.id ?: r.id, r.params, image,
+        tracks = r.tracks?.takeIf { r.id?.startsWith("sp:") == true || r.id == null })
+    val canHold = !r.liked && r.id != "recent" && r.id != MainViewModel.DOWNLOADS && (self.id != null || self.kind == ItemKind.Mix)
+    var menuOpen by remember { mutableStateOf(false) }
+    val hold = if (canHold) Modifier.bounceClick(0.97f, onLongClick = { menuOpen = true }) {} else Modifier
     val songs = page?.songs.orEmpty()
     val canSave = page != null && page.id != null && !r.liked && r.id != "recent" && page.kind in setOf(ItemKind.Album, ItemKind.Playlist, ItemKind.Artist)
 
@@ -450,7 +498,8 @@ private fun PageHeader(r: PageRequest, page: MusicPage?, isSaved: Boolean, vm: M
 
     if ((page?.kind ?: r.kind) == ItemKind.Artist) Column(Modifier.riseIn()) {
         // Artists: their photo edge to edge with the name over it.
-        Box(Modifier.fillMaxWidth().aspectRatio(1.05f)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1.05f).then(hold)) {
+            if (canHold) ItemMenu(self, itemMenu, menuOpen) { menuOpen = false }
             if (image != null) AsyncImage(ImageRequest.Builder(LocalContext.current).data(image).build(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f))))
             Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 6.dp)) {
@@ -460,7 +509,10 @@ private fun PageHeader(r: PageRequest, page: MusicPage?, isSaved: Boolean, vm: M
         }
         Buttons()
     } else Column(Modifier.riseIn().fillMaxWidth().statusBarsPadding().padding(top = 52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        if (r.liked) LikedCover(240.dp) else Cover(image, 240.dp, 16.dp)
+        if (r.liked) LikedCover(240.dp) else Box(hold) {
+            Cover(image, 240.dp, 16.dp)
+            if (canHold) ItemMenu(self, itemMenu, menuOpen) { menuOpen = false }
+        }
         Spacer(Modifier.height(18.dp))
         Text(title, fontWeight = FontWeight.Black, fontSize = 24.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 24.dp))
         if (subtitle.isNotEmpty()) Text(subtitle, fontWeight = FontWeight.SemiBold, color = Glass.TextDim, textAlign = TextAlign.Center, maxLines = 2,
@@ -530,6 +582,8 @@ private fun DownloadAllButton(songs: List<com.yesd3v.yesify.data.Track>, kind: I
 fun RadioScreen(vm: MainViewModel) {
     val radio by vm.radio.collectAsStateWithLifecycle()
     val search by vm.search.collectAsStateWithLifecycle()
+    val itemMenu = rememberItemMenu(vm)
+    var stationMenu by remember { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChrome)) {
         item { LargeTitle("Radio", Modifier.statusBarsPadding()) }
         item {
@@ -537,8 +591,9 @@ fun RadioScreen(vm: MainViewModel) {
             val seed = radio.seed
             Box(
                 Modifier.riseIn().padding(horizontal = 16.dp).fillMaxWidth().height(200.dp)
-                    .bounceClick(0.97f) { vm.playYourStation() }.clip(RoundedCornerShape(22.dp)),
+                    .bounceClick(0.97f, onLongClick = { stationMenu = true }) { vm.playYourStation() }.clip(RoundedCornerShape(22.dp)),
             ) {
+                ItemMenu(Radios.yourStation, itemMenu, stationMenu) { stationMenu = false }
                 if (seed?.imageUrl != null) AsyncImage(
                     ImageRequest.Builder(LocalContext.current).data(seed.imageUrl).size(96).build(), null,
                     contentScale = ContentScale.Crop,
@@ -564,7 +619,8 @@ fun RadioScreen(vm: MainViewModel) {
                 SectionHeader("Stations from songs you played")
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     itemsIndexed(radio.songs, key = { _, t -> "rs:" + t.videoId }) { i, t ->
-                        Tile(HomeItem(ItemKind.Mix, "Radio", "${t.title} · ${t.primaryArtist}", imageUrl = t.imageUrl), 140.dp, i) { vm.startRadio(t) }
+                        Tile(HomeItem(ItemKind.Mix, "Radio", "${t.title} · ${t.primaryArtist}", imageUrl = t.imageUrl), 140.dp, i,
+                            menu = itemMenu, target = Radios.song(t)) { vm.startRadio(t) }
                     }
                 }
             }
@@ -574,7 +630,7 @@ fun RadioScreen(vm: MainViewModel) {
                 SectionHeader("Artist stations", "Their Mix: their songs and artists like them")
                 LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     itemsIndexed(radio.artists, key = { _, a -> "ra:" + a.key }) { i, a ->
-                        Tile(a.copy(subtitle = "${a.title} Mix"), 130.dp, i) { vm.startArtistRadio(a) }
+                        Tile(a.copy(subtitle = "${a.title} Mix"), 130.dp, i, menu = itemMenu, target = Radios.artist(a)) { vm.startArtistRadio(a) }
                     }
                 }
             }
@@ -582,7 +638,73 @@ fun RadioScreen(vm: MainViewModel) {
         items(search.browse, key = { "rg:" + it.title }) { s ->
             Column(Modifier.riseIn()) {
                 SectionHeader(if (s.title.startsWith("Genres")) "Genre stations" else "Mood stations")
-                ChipGrid(s.items) { vm.openItem(it) }
+                ChipGrid(s.items, { vm.openItem(it) }, itemMenu)
+            }
+        }
+    }
+}
+
+// ==================================================================== a playlist of yours
+
+/**
+ * A playlist you made: whatever you put in it, in order. Play plays it all (radios, albums and
+ * playlists in it bring their songs); tap a song to play from there, a radio to start it.
+ */
+@Composable
+fun UserPlaylistScreen(id: String, vm: MainViewModel) {
+    val mine by vm.playlists.collectAsStateWithLifecycle()
+    val player by vm.player.collectAsStateWithLifecycle()
+    val itemMenu = rememberItemMenu(vm)
+    val pl = mine.firstOrNull { it.id == id }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChrome)) {
+            if (pl == null) item { Message("This playlist was deleted.", Modifier.statusBarsPadding().padding(top = 60.dp)) }
+            else {
+                item { UserPlaylistHeader(pl, vm) }
+                if (pl.entries.isEmpty()) item {
+                    Message("Nothing here yet. Hold down a song, radio, album or playlist anywhere in Yesify, then choose Add to playlist.")
+                }
+                itemsIndexed(pl.entries, key = { i, e -> "u:$i:${e.entryKey}" }) { i, e ->
+                    val track = if (e.kind == ItemKind.Track) e.tracks?.firstOrNull() else null
+                    EntryRow(pl, i, e, active = track != null && track.videoId == player.track?.videoId,
+                        own = if (UserPlaylist.isOwn(e.id)) mine.firstOrNull { it.id == e.id } else null, vm = vm, menu = itemMenu)
+                }
+            }
+        }
+        Box(Modifier.statusBarsPadding().padding(8.dp).size(42.dp).bounceClick { vm.back() }.glass(21.dp, strong = true), Alignment.Center) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back", tint = Color.White)
+        }
+    }
+}
+
+@Composable
+private fun UserPlaylistHeader(pl: UserPlaylist, vm: MainViewModel) {
+    val songs = pl.entries.filter { it.kind == ItemKind.Track }.mapNotNull { it.tracks?.firstOrNull() }
+    var menuOpen by remember { mutableStateOf(false) }
+    Column(Modifier.riseIn().fillMaxWidth().statusBarsPadding().padding(top = 52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        PlaylistCover(pl, 240.dp, 16.dp)
+        Spacer(Modifier.height(18.dp))
+        Text(pl.name, fontWeight = FontWeight.Black, fontSize = 24.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 24.dp).clickable { vm.renamePlaylist(pl) })
+        Text("Your playlist · ${summary(pl)}", fontWeight = FontWeight.SemiBold, color = Glass.TextDim, textAlign = TextAlign.Center,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (pl.entries.isNotEmpty()) {
+                PillButton("Play", Icons.Rounded.PlayArrow, true, Modifier.weight(1f)) { vm.playEntries(pl.entries) }
+                PillButton("Shuffle", Icons.Rounded.Shuffle, false, Modifier.weight(1f)) { vm.playEntries(pl.entries, shuffle = true) }
+            } else Spacer(Modifier.weight(1f))
+            if (songs.isNotEmpty()) DownloadAllButton(songs, ItemKind.Playlist, vm)
+            Box {
+                Box(Modifier.size(46.dp).bounceClick { menuOpen = true }.glass(23.dp, strong = true), Alignment.Center) {
+                    Icon(Icons.Rounded.MoreHoriz, "More", tint = Color.White)
+                }
+                DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }, containerColor = Color(0xF0202028), shape = RoundedCornerShape(16.dp)) {
+                    DropdownMenuItem(text = { Text("Rename", fontWeight = FontWeight.SemiBold) }, leadingIcon = { Icon(Icons.Rounded.Edit, null, tint = Color.White) },
+                        onClick = { menuOpen = false; vm.renamePlaylist(pl) })
+                    DropdownMenuItem(text = { Text("Delete playlist", fontWeight = FontWeight.SemiBold, color = Color(0xFFFF6B6B)) },
+                        leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = Color(0xFFFF6B6B)) },
+                        onClick = { menuOpen = false; vm.askDeletePlaylist(pl) })
+                }
             }
         }
     }

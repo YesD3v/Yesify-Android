@@ -9,6 +9,7 @@ The Yesify music player on your phone: YouTube Music's whole catalogue with no a
 - **Home** with your stats, Daily Mixes, your top artists and picks from YouTube Music; **Explore**, **Radio** and **Search**.
 - **Now Playing** with synced lyrics that light up word by word, the queue, shuffle and repeat.
 - **Library**: Liked Songs, saved albums, playlists and artists, and what you've played.
+- **Your own playlists** of songs, radios, albums, artists and other playlists: hold anything down and choose **Add to playlist**.
 - **Import from Spotify**: paste (or share to Yesify) a public playlist, album or song link. It runs in the background and notifies you when it's done.
 - **Downloads**: save songs, albums or playlists to listen offline.
 - Background playback with lock screen and notification controls.

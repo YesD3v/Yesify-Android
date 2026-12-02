@@ -8,6 +8,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
@@ -36,16 +37,21 @@ fun <T> bouncy() = spring<T>(dampingRatio = 0.5f, stiffness = 500f)
  * A click that squashes the element while pressed and springs back on release, so every button
  * answers the finger. [indication] keeps Material's ripple too (for rows); buttons go without.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun Modifier.bounceClick(
     scaleDown: Float = 0.86f,
     enabled: Boolean = true,
+    /** Holding down (with a buzz): a menu, usually. */
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) scaleDown else 1f, bouncy(), label = "press")
-    graphicsLayer { scaleX = scale; scaleY = scale }
-        .clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
+    graphicsLayer { scaleX = scale; scaleY = scale }.then(
+        if (onLongClick == null) Modifier.clickable(interactionSource = source, indication = null, enabled = enabled, onClick = onClick)
+        else Modifier.combinedClickable(interactionSource = source, indication = null, enabled = enabled, onLongClick = onLongClick, onClick = onClick)
+    )
 }
 
 /** Squash only, for elements that handle their own clicks with [source]. */

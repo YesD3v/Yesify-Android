@@ -38,7 +38,7 @@ data class Track(
     }
 }
 
-enum class ItemKind { Track, Mix, Album, Artist, Playlist, Category }
+enum class ItemKind { Track, Mix, Album, Artist, Playlist, Category, Radio }
 
 /** A tile on Home, Explore, a search or an artist page. */
 data class HomeItem(
@@ -133,3 +133,54 @@ data class LyricLine(
 )
 
 data class LyricWord(val text: String, val startMs: Long, val endMs: Long)
+
+/**
+ * A playlist you made: songs, radios, albums, playlists (yours or YouTube Music's), artists... in the
+ * order you added them. Each entry is a [HomeItem] (see [asEntry]); its id starts with "my:".
+ */
+data class UserPlaylist(val id: String, val name: String, val entries: List<HomeItem> = emptyList(), val createdMs: Long = System.currentTimeMillis()) {
+    val images: List<String> get() = entries.mapNotNull { it.imageUrl }.distinct()
+
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("n", name).put("c", createdMs)
+        .put("e", JSONArray().also { a -> entries.forEach { a.put(it.toJson()) } })
+
+    companion object {
+        const val PREFIX = "my:"
+        fun isOwn(id: String?) = id?.startsWith(PREFIX) == true
+
+        fun fromJson(o: JSONObject) = UserPlaylist(
+            id = o.getString("id"),
+            name = o.optString("n"),
+            createdMs = o.optLong("c"),
+            entries = o.optJSONArray("e")?.let { a -> List(a.length()) { HomeItem.fromJson(a.getJSONObject(it)) } } ?: emptyList(),
+        )
+    }
+}
+
+/** A song as a playlist entry. */
+fun Track.asEntry() = HomeItem(ItemKind.Track, title, artist, imageUrl = imageUrl, tracks = listOf(this))
+
+/**
+ * What adding this to a playlist keeps: one song (not the row it was in), a mix as its radio (so it's
+ * fresh each time), and albums and playlists by id (imported ones keep their songs, they live only here).
+ */
+fun HomeItem.asEntry(): HomeItem = when (kind) {
+    ItemKind.Track -> tracks?.getOrNull(index)?.asEntry() ?: this
+    ItemKind.Mix -> Radios.mix(this)
+    else -> copy(tracks = if (id == null || id.startsWith("sp:")) tracks else null, index = 0)
+}
+
+/** Two entries are the same song, radio, album... */
+val HomeItem.entryKey: String get() = if (kind == ItemKind.Track) "t:" + (tracks?.getOrNull(index)?.videoId ?: title) else "$kind:${id ?: title}"
+
+/**
+ * Radios as playlist entries. The id says how to start one:
+ * "m:<videoId>:<playlistId>" (a song's radio, or a mix), "a:<artist channel>" (an artist's Mix),
+ * "you" (Your Station, from what you play most).
+ */
+object Radios {
+    fun song(t: Track) = HomeItem(ItemKind.Radio, "${t.title} Radio", t.artist, id = "m:${t.videoId}:", imageUrl = t.imageUrl)
+    fun mix(item: HomeItem) = HomeItem(ItemKind.Radio, item.title, item.subtitle, id = "m:${item.id.orEmpty()}:${item.params.orEmpty()}", imageUrl = item.imageUrl)
+    fun artist(item: HomeItem) = HomeItem(ItemKind.Radio, "${item.title} Radio", "Their songs and artists like them", id = "a:${item.id}", imageUrl = item.imageUrl)
+    val yourStation = HomeItem(ItemKind.Radio, "Your Station", "Endless music from what you play", id = "you")
+}
