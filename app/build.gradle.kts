@@ -17,8 +17,8 @@ android {
         targetSdk = 36
         // Releases are dated, like the desktop app's: v2026.11.27 (a second one that day: 2026.11.27.2).
         // The in-app updater compares versionName with the latest GitHub release's tag.
-        versionCode = 2026112705
-        versionName = "2026.11.27.3"
+        versionCode = 2026120100
+        versionName = "2026.12.01"
     }
 
     // Every build is signed with the Yesify key (outside the repo, see keystore.properties), so a
