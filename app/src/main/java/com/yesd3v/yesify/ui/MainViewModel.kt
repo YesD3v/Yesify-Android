@@ -23,6 +23,7 @@ import com.yesd3v.yesify.data.Spotify
 import com.yesd3v.yesify.data.Track
 import com.yesd3v.yesify.data.UserPlaylist
 import com.yesd3v.yesify.data.asEntry
+import com.yesd3v.yesify.data.entryKey
 import com.yesd3v.yesify.data.YouTubeMusic
 import com.yesd3v.yesify.playback.PlaybackService
 import kotlinx.coroutines.CancellationException
@@ -125,7 +126,11 @@ sealed interface PlaylistDialog {
 data class Toast(val text: String, val at: Long = System.nanoTime())
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
-    companion object { const val DOWNLOADS = "downloads" }
+    companion object {
+        const val DOWNLOADS = "downloads"
+        /** How many songs of a radio a playlist keeps. */
+        const val RADIO_SONGS = 50
+    }
 
     private val music = YouTubeMusic()
     init { Importer.init(app) }
@@ -192,7 +197,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val page = when (request.kind) {
                     ItemKind.Album -> music.album(request.id!!)
                     ItemKind.Artist -> music.artist(request.id ?: music.findArtist(request.title)?.id ?: error("Couldn't find ${request.title} on YouTube Music"))
-                    ItemKind.Playlist -> music.playlist(request.id!!)
+                    ItemKind.Playlist -> music.playlist(request.id!!).let { p ->
+                        // Songs you added to a saved playlist come after YouTube Music's.
+                        val yours = library.saved.value.firstOrNull { it.id == request.id }?.tracks.orEmpty()
+                        if (yours.isEmpty()) p else p.copy(songs = (p.songs + yours).distinctBy { it.videoId })
+                    }
                     ItemKind.Mix -> MusicPage(ItemKind.Mix, request.id, request.title, request.subtitle, imageUrl = request.imageUrl,
                         songs = music.radio(request.id, request.params))
                     else -> music.browse(request.id!!, request.params, request.title)
@@ -214,7 +223,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         when (item.kind) {
             ItemKind.Track -> item.tracks?.let { play(it, item.index) }
             ItemKind.Radio -> playRadio(item)
-            else -> open(PageRequest(item.kind, item.id, item.title, item.params, item.imageUrl, item.subtitle, tracks = item.tracks))
+            else -> open(PageRequest(item.kind, item.id, item.title, item.params, item.imageUrl, item.subtitle,
+                tracks = item.tracks.takeIf { item.kind != ItemKind.Playlist || item.id == null || item.id.startsWith("sp:") }))
         }
     }
 
@@ -614,10 +624,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun createPlaylist(name: String, adding: HomeItem?) {
         _playlistDialog.value = null
         val pl = library.createPlaylist(name)
-        if (adding != null) {
-            library.addTo(pl.id, adding)
+        if (adding == null) { openUserPlaylist(pl); return }
+        viewModelScope.launch {
+            library.addTo(pl.id, withSongs(adding))
             toast("Added to ${pl.name}")
-        } else openUserPlaylist(pl)
+        }
     }
 
     fun confirmRename(id: String, name: String) {
@@ -634,11 +645,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun addToPlaylist(pl: UserPlaylist, entry: HomeItem) {
-        when {
-            entry.id == pl.id -> toast("A playlist can't go inside itself")
-            library.addTo(pl.id, entry) -> toast("Added to ${pl.name}")
-            else -> toast("Already in ${pl.name}")
+        if (entry.id == pl.id) { toast("A playlist can't go inside itself"); return }
+        if (pl.entries.any { it.entryKey == entry.entryKey }) { toast("Already in ${pl.name}"); return }
+        viewModelScope.launch {
+            if (library.addTo(pl.id, withSongs(entry))) toast("Added to ${pl.name}") else toast("Already in ${pl.name}")
         }
+    }
+
+    /** A radio keeps the songs it has right now (shown under it, playable offline once downloaded). */
+    private suspend fun withSongs(entry: HomeItem): HomeItem {
+        if (entry.kind != ItemKind.Radio || !entry.tracks.isNullOrEmpty()) return entry
+        val songs = runCatching { radioSongs(entry.id.orEmpty(), max = RADIO_SONGS) }.getOrNull()
+        return if (songs.isNullOrEmpty()) entry else entry.copy(tracks = songs)
+    }
+
+    /** "Get new songs": the radio's songs as it plays them now. */
+    fun refreshRadio(pl: UserPlaylist, e: HomeItem) = viewModelScope.launch {
+        val songs = runCatching { radioSongs(e.id.orEmpty(), max = RADIO_SONGS) }.getOrNull()
+        if (songs.isNullOrEmpty()) { toast("Couldn't reach ${e.title}"); return@launch }
+        library.updateEntry(pl.id, e.entryKey, e.copy(tracks = songs))
+        toast("New songs for ${e.title}")
+    }
+
+    /**
+     * Adds to a saved YouTube Music playlist or an imported one: songs as they are, and a radio, album
+     * or playlist as its songs (they're lists of songs). Saved YouTube Music playlists keep theirs
+     * coming from YouTube, with yours after them.
+     */
+    fun addToSaved(target: HomeItem, entry: HomeItem) {
+        val id = target.id ?: return
+        viewModelScope.launch {
+            val songs = runCatching {
+                if (entry.kind == ItemKind.Radio) entry.tracks ?: radioSongs(entry.id.orEmpty(), max = RADIO_SONGS)
+                else songsOf(entry, mutableSetOf())
+            }.getOrDefault(emptyList())
+            if (songs.isEmpty()) { toast(if (entry.kind == ItemKind.Category) "Genres can't go in ${target.title}" else "Couldn't get the songs"); return@launch }
+            val added = library.appendToSaved(id, songs)
+            if (added.isEmpty()) { toast("Already in ${target.title}"); return@launch }
+            toast(if (added.size == 1) "Added to ${target.title}" else "Added ${added.size} songs to ${target.title}")
+            // An open page of it follows along.
+            for (st in stacks.values) st.value = st.value.map {
+                if (it.request.id == id) it.copy(page = it.page?.copy(songs = (it.page.songs + added).distinctBy { t -> t.videoId })) else it
+            }
+        }
+    }
+
+    /** Takes a song you added out of a saved or imported playlist. */
+    fun removeFromSaved(id: String, track: Track) {
+        library.removeFromSaved(id, track.videoId)
+        for (st in stacks.values) st.value = st.value.map {
+            if (it.request.id == id) it.copy(page = it.page?.copy(songs = it.page.songs.filter { t -> t.videoId != track.videoId })) else it
+        }
+    }
+
+    /** Whether [track] on the page of saved playlist [id] is one you can take out (imported, or added by you). */
+    fun canRemoveFromSaved(id: String?, track: Track): Boolean {
+        val item = library.saved.value.firstOrNull { it.id == id && it.kind == ItemKind.Playlist } ?: return false
+        return item.tracks.orEmpty().any { it.videoId == track.videoId }
     }
 
     fun removeEntry(pl: UserPlaylist, index: Int) = library.removeEntry(pl.id, index)
@@ -657,19 +720,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // The songs of albums, playlists and artists inside yours, once looked up (for Download and Play).
+    private val _entrySongs = MutableStateFlow<Map<String, List<Track>>>(emptyMap())
+    val entrySongs: StateFlow<Map<String, List<Track>>> = _entrySongs
+
+    /** The songs an entry stands for that are known without asking YouTube Music. */
+    fun knownSongs(e: HomeItem, cache: Map<String, List<Track>>, seen: MutableSet<String> = mutableSetOf()): List<Track> {
+        val id = e.id
+        return when (e.kind) {
+            ItemKind.Track -> listOfNotNull(e.tracks?.getOrNull(e.index))
+            ItemKind.Category -> emptyList()
+            ItemKind.Playlist -> when {
+                UserPlaylist.isOwn(id) -> if (!seen.add(id!!)) emptyList() else library.playlist(id)?.entries?.flatMap { knownSongs(it, cache, seen) }.orEmpty()
+                id == "liked" -> library.liked.value
+                id == DOWNLOADS -> Downloads.tracks.value
+                else -> e.tracks ?: cache[e.entryKey].orEmpty()
+            }
+            else -> e.tracks ?: cache[e.entryKey].orEmpty()
+        }
+    }
+
+    /**
+     * When a playlist of yours opens: radios added before they kept their songs get them now, and the
+     * songs of albums and playlists in it are looked up, so Download and Play have them all.
+     */
+    fun resolveEntries(pl: UserPlaylist, seen: MutableSet<String> = mutableSetOf()) {
+        if (!seen.add(pl.id)) return
+        for (e in pl.entries) {
+            when {
+                e.kind == ItemKind.Radio && e.tracks.isNullOrEmpty() -> viewModelScope.launch {
+                    val songs = runCatching { radioSongs(e.id.orEmpty(), max = RADIO_SONGS) }.getOrNull()
+                    if (!songs.isNullOrEmpty()) library.updateEntry(pl.id, e.entryKey, e.copy(tracks = songs))
+                }
+                e.kind == ItemKind.Playlist && UserPlaylist.isOwn(e.id) -> library.playlist(e.id)?.let { resolveEntries(it, seen) }
+                e.kind in setOf(ItemKind.Album, ItemKind.Artist, ItemKind.Playlist, ItemKind.Mix) && e.tracks == null &&
+                    e.id != "liked" && e.id != DOWNLOADS && e.entryKey !in _entrySongs.value -> viewModelScope.launch {
+                    runCatching { songsOf(e, mutableSetOf()) }
+                }
+                else -> Unit
+            }
+        }
+    }
+
     private var entriesJob: Job? = null
 
     /**
-     * Plays a playlist of yours from [from]: its songs, and the songs of each radio, album or playlist
-     * in it, in order. What's at hand plays at once; the rest joins the queue as it loads.
+     * Plays a playlist of yours from entry [from] (song [skip] of it): its songs, and the songs of each
+     * radio, album or playlist in it, in order. What's at hand plays at once; the rest joins the queue.
      */
-    fun playEntries(entries: List<HomeItem>, from: Int = 0, shuffle: Boolean = false) {
+    fun playEntries(entries: List<HomeItem>, from: Int = 0, shuffle: Boolean = false, skip: Int = 0) {
         entriesJob?.cancel()
         entriesJob = viewModelScope.launch {
             val list = entries.drop(from)
             if (list.isEmpty()) return@launch
             val seen = mutableSetOf<String>()
-            val parts = list.map { e -> async { runCatching { songsOf(e, seen) }.getOrDefault(emptyList()) } }
+            val parts = list.mapIndexed { i, e ->
+                async { runCatching { songsOf(e, seen) }.getOrDefault(emptyList()).let { if (i == 0) it.drop(skip) else it } }
+            }
             if (shuffle) {
                 val all = parts.awaitAll().flatten()
                 if (all.isEmpty()) toast("Nothing to play here yet") else play(all, shuffle = true, radioAfter = false)
@@ -693,26 +800,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** The songs an entry stands for. Radios give a stretch of their songs. */
+    /** The songs an entry stands for. A radio: the songs it kept (or a stretch of it, if it has none). */
     private suspend fun songsOf(e: HomeItem, seen: MutableSet<String>): List<Track> {
         val id = e.id
-        return when (e.kind) {
-            ItemKind.Track -> listOfNotNull(e.tracks?.getOrNull(e.index))
-            ItemKind.Radio -> radioSongs(id.orEmpty(), max = 25)
-            ItemKind.Mix -> e.tracks ?: music.radio(id, e.params)
-            ItemKind.Album -> if (id != null) music.album(id).songs else e.tracks.orEmpty()
-            ItemKind.Artist -> id?.let { music.artist(it).songs } ?: emptyList()
-            ItemKind.Playlist -> when {
-                id == null -> e.tracks.orEmpty()
-                UserPlaylist.isOwn(id) -> if (!seen.add(id)) emptyList() // one inside another, inside the first...
-                    else library.playlist(id)?.entries?.flatMap { songsOf(it, seen) }.orEmpty()
-                id == "liked" -> library.liked.value
-                id == DOWNLOADS -> Downloads.tracks.value
-                e.tracks != null -> e.tracks
-                else -> music.playlist(id).songs
-            }
-            ItemKind.Category -> emptyList()
+        if (e.kind == ItemKind.Track) return listOfNotNull(e.tracks?.getOrNull(e.index))
+        if (e.kind == ItemKind.Radio) return e.tracks ?: radioSongs(id.orEmpty(), max = 25)
+        if (e.kind == ItemKind.Playlist && UserPlaylist.isOwn(id)) {
+            return if (!seen.add(id!!)) emptyList() // one inside another, inside the first...
+            else library.playlist(id)?.entries?.flatMap { songsOf(it, seen) }.orEmpty()
         }
+        knownSongs(e, _entrySongs.value).takeIf { it.isNotEmpty() || e.kind == ItemKind.Category || id == "liked" || id == DOWNLOADS }?.let { return it }
+        val songs = when (e.kind) {
+            ItemKind.Mix -> music.radio(id, e.params)
+            ItemKind.Album -> if (id != null) music.album(id).songs else emptyList()
+            ItemKind.Artist -> id?.let { music.artist(it).songs } ?: emptyList()
+            ItemKind.Playlist -> id?.let { music.playlist(it).songs } ?: emptyList()
+            else -> emptyList()
+        }
+        if (songs.isNotEmpty()) _entrySongs.value = _entrySongs.value + (e.entryKey to songs)
+        return songs
     }
 
     // ---------------------------------------------------------------- lyrics

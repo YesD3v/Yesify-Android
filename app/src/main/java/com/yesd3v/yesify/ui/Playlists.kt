@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -84,6 +85,9 @@ class PlaylistActions(
     val list: List<UserPlaylist>,
     val add: (UserPlaylist, HomeItem) -> Unit,
     val create: (HomeItem) -> Unit,
+    /** Saved YouTube Music playlists and imported ones: what's added goes in as songs. */
+    val saved: List<HomeItem> = emptyList(),
+    val addToSaved: (HomeItem, HomeItem) -> Unit = { _, _ -> },
 )
 
 /**
@@ -115,6 +119,21 @@ fun PlaylistPickerItems(entry: HomeItem, actions: PlaylistActions, onBack: () ->
             trailingIcon = if (has) { { Icon(Icons.Rounded.Check, "Already in it", tint = Glass.TextDim) } } else null,
             onClick = { onDone(); actions.add(pl, entry) },
         )
+    }
+    val saved = actions.saved.filter { it.id != entry.id }
+    if (saved.isNotEmpty()) {
+        Text("Saved & imported", style = MaterialTheme.typography.labelMedium, color = Glass.TextDim,
+            modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 4.dp))
+        val song = if (entry.kind == ItemKind.Track) entry.tracks?.getOrNull(entry.index) else null
+        saved.forEach { target ->
+            val has = song != null && target.tracks.orEmpty().any { it.videoId == song.videoId }
+            DropdownMenuItem(
+                text = { Text(target.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(170.dp)) },
+                leadingIcon = { Cover(target.imageUrl, 30.dp, 7.dp, placeholder = Icons.AutoMirrored.Rounded.QueueMusic) },
+                trailingIcon = if (has) { { Icon(Icons.Rounded.Check, "Already in it", tint = Glass.TextDim) } } else null,
+                onClick = { onDone(); actions.addToSaved(target, entry) },
+            )
+        }
     }
 }
 
@@ -151,7 +170,7 @@ fun summary(pl: UserPlaylist): String {
 
 private fun label(e: HomeItem): String = when (e.kind) {
     ItemKind.Track -> listOf("Song", e.subtitle)
-    ItemKind.Radio -> listOf("Radio", e.subtitle)
+    ItemKind.Radio -> listOf("Radio", e.tracks?.let { "${it.size} songs" } ?: "getting its songs…", e.subtitle)
     ItemKind.Album -> listOf("Album", e.subtitle)
     ItemKind.Playlist -> listOf("Playlist", if (UserPlaylist.isOwn(e.id)) "Yours" else e.subtitle)
     ItemKind.Artist -> listOf("Artist")
@@ -216,6 +235,10 @@ fun EntryRow(pl: UserPlaylist, index: Int, e: HomeItem, active: Boolean, own: Us
                     item("Add to queue", Icons.AutoMirrored.Rounded.PlaylistAdd) { menu.songs.addToQueue(track) }
                 }
                 if (playlists != null) AddToPlaylistItem { picking = true }
+                if (e.kind == ItemKind.Radio) {
+                    item("Play radio", Icons.Rounded.Radio) { vm.playRadio(e) }
+                    item("Get new songs", Icons.Rounded.Refresh) { vm.refreshRadio(pl, e) }
+                }
                 if (index > 0) item("Move up", Icons.Rounded.KeyboardArrowUp) { vm.moveEntry(pl, index, index - 1) }
                 if (index < pl.entries.lastIndex) item("Move down", Icons.Rounded.KeyboardArrowDown) { vm.moveEntry(pl, index, index + 1) }
                 item("Remove from this playlist", Icons.Rounded.Close, Color(0xFFFF6B6B)) { vm.removeEntry(pl, index) }

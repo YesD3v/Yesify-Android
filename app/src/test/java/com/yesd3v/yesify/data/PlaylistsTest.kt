@@ -20,11 +20,13 @@ class PlaylistsTest {
         assertEquals(0, e.index)
         assertEquals("t:def456", e.entryKey)
 
-        // A mix is kept as its radio, so it's fresh each time.
+        // A mix goes in as its radio, keeping the songs it has now.
         val mix = HomeItem(ItemKind.Mix, "Daily Mix 1", "A, B", id = "abc123", tracks = listOf(song, other)).asEntry()
         assertEquals(ItemKind.Radio, mix.kind)
         assertEquals("m:abc123:", mix.id)
-        assertNull(mix.tracks)
+        assertEquals(listOf(song, other), mix.tracks)
+        // A radio with its songs keeps them when added somewhere else.
+        assertEquals(listOf(song, other), mix.asEntry().tracks)
 
         // Albums by id, without songs; imported playlists keep theirs.
         assertNull(HomeItem(ItemKind.Album, "LP", id = "MPRE1", tracks = listOf(song)).asEntry().tracks)
@@ -65,10 +67,41 @@ class PlaylistsTest {
             assertEquals(listOf(ItemKind.Album, ItemKind.Radio, ItemKind.Playlist), pl.entries.map { it.kind })
             assertEquals("m:def456:", pl.entries[1].id)
 
+            // A radio's songs refreshed in place.
+            val radio = pl.entries[1]
+            again.updateEntry(road.id, radio.entryKey, radio.copy(tracks = listOf(song, other)))
+            assertEquals(2, again.playlist(road.id)!!.entries[1].tracks?.size)
+
             // Deleting a playlist also takes it out of the ones it was added to.
             again.deletePlaylist(chill.id)
             assertNull(again.playlist(chill.id))
             assertEquals(listOf(ItemKind.Album, ItemKind.Radio), again.playlist(road.id)!!.entries.map { it.kind })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun addToSavedAndImported() {
+        val dir = Files.createTempDirectory("yesify-saved").toFile()
+        try {
+            val lib = Library(dir)
+            lib.addImported(HomeItem(ItemKind.Playlist, "From Spotify", id = "sp:pl1", tracks = listOf(song)))
+            lib.toggleSave(HomeItem(ItemKind.Playlist, "YouTube list", id = "VLPL1"))
+            lib.toggleSave(HomeItem(ItemKind.Album, "An album", id = "MPRE1"))
+
+            // Imported: songs go in with its own, once each.
+            assertEquals(listOf(other), lib.appendToSaved("sp:pl1", listOf(song, other, other)))
+            assertEquals(emptyList<Track>(), lib.appendToSaved("sp:pl1", listOf(other)))
+            // YouTube Music: kept as yours.
+            assertEquals(listOf(song, other), lib.appendToSaved("VLPL1", listOf(song, other)))
+            // Albums aren't lists you add to.
+            assertEquals(emptyList<Track>(), lib.appendToSaved("MPRE1", listOf(song)))
+
+            lib.removeFromSaved("sp:pl1", song.videoId)
+            val again = Library(dir)
+            assertEquals(listOf(other), again.saved.value.first { it.id == "sp:pl1" }.tracks)
+            assertEquals(listOf(song, other), again.saved.value.first { it.id == "VLPL1" }.tracks)
         } finally {
             dir.deleteRecursively()
         }

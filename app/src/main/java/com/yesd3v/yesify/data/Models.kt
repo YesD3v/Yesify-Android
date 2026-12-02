@@ -136,7 +136,7 @@ data class LyricWord(val text: String, val startMs: Long, val endMs: Long)
 
 /**
  * A playlist you made: songs, radios, albums, playlists (yours or YouTube Music's), artists... in the
- * order you added them. Each entry is a [HomeItem] (see [asEntry]); its id starts with "my:".
+ * order you added them. A radio keeps the songs it had when added (or last refreshed) in its tracks. Each entry is a [HomeItem] (see [asEntry]); its id starts with "my:".
  */
 data class UserPlaylist(val id: String, val name: String, val entries: List<HomeItem> = emptyList(), val createdMs: Long = System.currentTimeMillis()) {
     val images: List<String> get() = entries.mapNotNull { it.imageUrl }.distinct()
@@ -167,6 +167,7 @@ fun Track.asEntry() = HomeItem(ItemKind.Track, title, artist, imageUrl = imageUr
 fun HomeItem.asEntry(): HomeItem = when (kind) {
     ItemKind.Track -> tracks?.getOrNull(index)?.asEntry() ?: this
     ItemKind.Mix -> Radios.mix(this)
+    ItemKind.Radio -> this // with the songs it kept, if any
     else -> copy(tracks = if (id == null || id.startsWith("sp:")) tracks else null, index = 0)
 }
 
@@ -180,7 +181,8 @@ val HomeItem.entryKey: String get() = if (kind == ItemKind.Track) "t:" + (tracks
  */
 object Radios {
     fun song(t: Track) = HomeItem(ItemKind.Radio, "${t.title} Radio", t.artist, id = "m:${t.videoId}:", imageUrl = t.imageUrl)
-    fun mix(item: HomeItem) = HomeItem(ItemKind.Radio, item.title, item.subtitle, id = "m:${item.id.orEmpty()}:${item.params.orEmpty()}", imageUrl = item.imageUrl)
+    fun mix(item: HomeItem) = HomeItem(ItemKind.Radio, item.title, item.subtitle, id = "m:${item.id.orEmpty()}:${item.params.orEmpty()}",
+        imageUrl = item.imageUrl, tracks = item.tracks)
     fun artist(item: HomeItem) = HomeItem(ItemKind.Radio, "${item.title} Radio", "Their songs and artists like them", id = "a:${item.id}", imageUrl = item.imageUrl)
     val yourStation = HomeItem(ItemKind.Radio, "Your Station", "Endless music from what you play", id = "you")
 }

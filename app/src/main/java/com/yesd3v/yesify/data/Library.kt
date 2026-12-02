@@ -101,6 +101,33 @@ class Library(dir: File) {
         return true
     }
 
+    /** Replaces the entry that is [key] (a radio's songs, refreshed). */
+    fun updateEntry(id: String, key: String, entry: HomeItem) = edit(id) { pl ->
+        val i = pl.entries.indexOfFirst { it.entryKey == key }
+        if (i < 0) pl else pl.copy(entries = pl.entries.toMutableList().also { it[i] = entry })
+    }
+
+    // ---------------------------------------------------------------- adding to saved and imported playlists
+
+    /**
+     * Adds songs to a saved playlist: an imported one keeps them with its own; a YouTube Music one keeps
+     * them as yours, after its own. Returns the songs that weren't there yet.
+     */
+    fun appendToSaved(id: String, songs: List<Track>): List<Track> {
+        val item = _saved.value.firstOrNull { it.id == id && it.kind == ItemKind.Playlist } ?: return emptyList()
+        val have = item.tracks.orEmpty()
+        val new = songs.distinctBy { it.videoId }.filter { s -> have.none { it.videoId == s.videoId } }
+        if (new.isEmpty()) return emptyList()
+        _saved.value = _saved.value.map { if (it.id == id) it.copy(tracks = have + new) else it }
+        save()
+        return new
+    }
+
+    fun removeFromSaved(id: String, videoId: String) {
+        _saved.value = _saved.value.map { if (it.id == id) it.copy(tracks = it.tracks?.filter { t -> t.videoId != videoId }) else it }
+        save()
+    }
+
     fun removeEntry(id: String, index: Int) = edit(id) { pl -> pl.copy(entries = pl.entries.filterIndexed { i, _ -> i != index }) }
 
     fun moveEntry(id: String, from: Int, to: Int) = edit(id) { pl ->

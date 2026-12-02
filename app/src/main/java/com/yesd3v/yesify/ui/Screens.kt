@@ -105,6 +105,8 @@ import androidx.compose.material3.DropdownMenuItem
 @Composable
 fun rememberSongMenu(vm: MainViewModel): SongMenuActions {
     val mine by vm.playlists.collectAsStateWithLifecycle()
+    val saved by vm.saved.collectAsStateWithLifecycle()
+    val lists = saved.filter { it.kind == ItemKind.Playlist && it.id != null }
     return SongMenuActions(
         playNext = vm::playNext,
         addToQueue = vm::addToQueue,
@@ -115,7 +117,7 @@ fun rememberSongMenu(vm: MainViewModel): SongMenuActions {
         goToAlbum = vm::openAlbum,
         download = { vm.download(listOf(it)) },
         removeDownload = { vm.removeDownloads(listOf(it)) },
-        playlists = PlaylistActions(mine, vm::addToPlaylist, { vm.newPlaylist(it) }),
+        playlists = PlaylistActions(mine, vm::addToPlaylist, { vm.newPlaylist(it) }, lists, vm::addToSaved),
     )
 }
 
@@ -421,9 +423,14 @@ fun PageScreen(state: PageState, vm: MainViewModel) {
     if (UserPlaylist.isOwn(state.request.id)) { UserPlaylistScreen(state.request.id!!, vm); return }
     val player by vm.player.collectAsStateWithLifecycle()
     val saved by vm.saved.collectAsStateWithLifecycle()
-    val menu = rememberSongMenu(vm)
+    val baseMenu = rememberSongMenu(vm)
     val itemMenu = rememberItemMenu(vm)
     val r = state.request
+    val isSavedList = r.kind == ItemKind.Playlist && saved.any { it.id == r.id && it.kind == ItemKind.Playlist }
+    val menu = if (!isSavedList) baseMenu else baseMenu.copy(
+        removeFromPlaylist = { vm.removeFromSaved(r.id!!, it) },
+        canRemove = { vm.canRemoveFromSaved(r.id, it) },
+    )
     val page = state.page
 
     Box(Modifier.fillMaxSize()) {
@@ -656,6 +663,8 @@ fun UserPlaylistScreen(id: String, vm: MainViewModel) {
     val player by vm.player.collectAsStateWithLifecycle()
     val itemMenu = rememberItemMenu(vm)
     val pl = mine.firstOrNull { it.id == id }
+    val songMenu = rememberSongMenu(vm)
+    androidx.compose.runtime.LaunchedEffect(pl?.entries) { pl?.let { vm.resolveEntries(it) } }
     Box(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChrome)) {
             if (pl == null) item { Message("This playlist was deleted.", Modifier.statusBarsPadding().padding(top = 60.dp)) }
@@ -664,10 +673,21 @@ fun UserPlaylistScreen(id: String, vm: MainViewModel) {
                 if (pl.entries.isEmpty()) item {
                     Message("Nothing here yet. Hold down a song, radio, album or playlist anywhere in Yesify, then choose Add to playlist.")
                 }
-                itemsIndexed(pl.entries, key = { i, e -> "u:$i:${e.entryKey}" }) { i, e ->
-                    val track = if (e.kind == ItemKind.Track) e.tracks?.firstOrNull() else null
-                    EntryRow(pl, i, e, active = track != null && track.videoId == player.track?.videoId,
-                        own = if (UserPlaylist.isOwn(e.id)) mine.firstOrNull { it.id == e.id } else null, vm = vm, menu = itemMenu)
+                pl.entries.forEachIndexed { i, e ->
+                    item(key = "u:$i:${e.entryKey}") {
+                        val track = if (e.kind == ItemKind.Track) e.tracks?.firstOrNull() else null
+                        EntryRow(pl, i, e, active = track != null && track.videoId == player.track?.videoId,
+                            own = if (UserPlaylist.isOwn(e.id)) mine.firstOrNull { it.id == e.id } else null, vm = vm, menu = itemMenu)
+                    }
+                    // A radio shows the songs it has now, under it: tap one to play from there.
+                    if (e.kind == ItemKind.Radio) e.tracks?.let { songs ->
+                        itemsIndexed(songs, key = { j, t -> "u:$i:${e.entryKey}:$j:${t.videoId}" }) { j, t ->
+                            Box(Modifier.padding(start = 22.dp)) {
+                                SongRow(t, onClick = { vm.playEntries(pl.entries, i, skip = j) }, menu = songMenu,
+                                    active = t.videoId == player.track?.videoId, index = j.coerceAtMost(8))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -679,7 +699,9 @@ fun UserPlaylistScreen(id: String, vm: MainViewModel) {
 
 @Composable
 private fun UserPlaylistHeader(pl: UserPlaylist, vm: MainViewModel) {
-    val songs = pl.entries.filter { it.kind == ItemKind.Track }.mapNotNull { it.tracks?.firstOrNull() }
+    // Everything it plays: its songs, the radios' songs, and the albums' and playlists' once looked up.
+    val cache by vm.entrySongs.collectAsStateWithLifecycle()
+    val songs = remember(pl, cache) { pl.entries.flatMap { vm.knownSongs(it, cache) }.distinctBy { it.videoId } }
     var menuOpen by remember { mutableStateOf(false) }
     Column(Modifier.riseIn().fillMaxWidth().statusBarsPadding().padding(top = 52.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         PlaylistCover(pl, 240.dp, 16.dp)

@@ -234,7 +234,7 @@ fun Chip(item: HomeItem, modifier: Modifier = Modifier, menu: ItemMenuActions? =
 }
 
 /** What a song's "…" menu can do. */
-class SongMenuActions(
+data class SongMenuActions(
     val playNext: (Track) -> Unit,
     val addToQueue: (Track) -> Unit,
     val startRadio: (Track) -> Unit,
@@ -245,6 +245,9 @@ class SongMenuActions(
     val download: (Track) -> Unit = {},
     val removeDownload: (Track) -> Unit = {},
     val playlists: PlaylistActions? = null,
+    /** On a saved or imported playlist's page: take a song out of it (only those [canRemove] allows). */
+    val removeFromPlaylist: ((Track) -> Unit)? = null,
+    val canRemove: (Track) -> Boolean = { true },
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -348,6 +351,13 @@ fun SongMenu(track: Track, menu: SongMenuActions, open: Boolean, onDismiss: () -
         if (track.albumId != null) item("Go to album", Icons.Rounded.Album) { menu.goToAlbum(track) }
         if (Downloads.isDownloaded(track.videoId)) item("Remove download", Icons.Rounded.RemoveCircleOutline) { menu.removeDownload(track) }
         else item("Download", Icons.Rounded.Download) { menu.download(track) }
+        menu.removeFromPlaylist?.takeIf { menu.canRemove(track) }?.let { remove ->
+            DropdownMenuItem(
+                text = { Text("Remove from this playlist", fontWeight = FontWeight.SemiBold, color = Color(0xFFFF6B6B)) },
+                leadingIcon = { Icon(Icons.Rounded.RemoveCircleOutline, null, tint = Color(0xFFFF6B6B)) },
+                onClick = { close(); remove(track) },
+            )
+        }
     }
 }
 
