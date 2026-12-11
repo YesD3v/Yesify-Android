@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 YesD3v
+// SPDX-License-Identifier: GPL-3.0-only
+
 package com.yesd3v.yesify.update
 
 import android.app.NotificationChannel

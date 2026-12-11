@@ -29,4 +29,18 @@ Requires Android 8.0 or newer.
 
 ## License
 
-GPL-3.0, like Yesify for Windows. See [LICENSE](LICENSE).
+Copyright (C) 2026 YesD3v.
+
+Yesify for Android is free software under the **GNU General Public License, version 3 only** ([LICENSE](LICENSE)), with
+additional terms that [NOTICE.md](NOTICE.md) spells out. It comes with **no warranty**.
+
+You may use, change and share it. If you share it, or anything built from it, you must:
+
+- share the complete source code under this same license;
+- keep the copyright notices and credit YesD3v;
+- say what you changed, and give it **another name and icon**: "Yesify" and its logo aren't part of the license.
+
+The libraries Yesify uses are credited in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+
+Yesify isn't affiliated with Spotify, YouTube, Google, Discord or any other company, and hosts no music,
+lyrics or artwork. You're responsible for how you use it.
