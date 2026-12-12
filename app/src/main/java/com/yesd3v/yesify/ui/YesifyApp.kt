@@ -123,16 +123,19 @@ fun YesifyApp(vm: MainViewModel) {
     val player by vm.player.collectAsStateWithLifecycle()
     val nowPlaying by vm.nowPlaying.collectAsStateWithLifecycle()
     val stack by vm.stack(tab).collectAsStateWithLifecycle()
+    val settingsOpen by vm.settings.collectAsStateWithLifecycle()
     val haze = rememberHazeState()
     val saveable = rememberSaveableStateHolder()
+    val brightness by com.yesd3v.yesify.data.Prefs.brightness.collectAsStateWithLifecycle()
+    LookSync(player.track?.imageUrl)
 
-    BackHandler(enabled = nowPlaying || stack.isNotEmpty() || tab != Tab.Home) { vm.back() }
+    BackHandler(enabled = settingsOpen || nowPlaying || stack.isNotEmpty() || tab != Tab.Home) { vm.back() }
 
     SharedTransitionLayout(Modifier.fillMaxSize().background(Glass.Backdrop)) {
         Box(Modifier.fillMaxSize()) {
             // Everything the glass pills sit on (and blur).
             Box(Modifier.fillMaxSize().hazeSource(haze)) {
-                Backdrop(player.track?.imageUrl)
+                Backdrop(player.track?.imageUrl, dim = 0.85f - 0.5f * brightness)
                 AnimatedContent(
                     tab,
                     transitionSpec = {
@@ -196,6 +199,7 @@ fun YesifyApp(vm: MainViewModel) {
                 }
             }
 
+            SettingsScreen(vm)
             ImportSheet(vm)
             PlaylistDialogs(vm)
             ToastHost(vm)
@@ -302,10 +306,34 @@ private fun ImportSheet(vm: MainViewModel) {
     }
 }
 
-/** The playing song's cover, blurred and darkened behind everything (as on desktop). */
+/**
+ * Behind everything. Liquid glass: the playing song's cover, blurred and darkened (as on desktop). Halftone:
+ * near black, with a wash of the cover in the accent color at the top.
+ */
 @Composable
 fun Backdrop(imageUrl: String?, dim: Float = 0.6f) {
     val context = LocalContext.current
+    if (Look.halftone) {
+        val accent by androidx.compose.animation.animateColorAsState(Look.accent, tween(700), label = "wash")
+        Box(Modifier.fillMaxSize().background(Glass.Backdrop)) {
+            Crossfade(imageUrl, animationSpec = tween(900), label = "wash") { url ->
+                if (url != null) AsyncImage(
+                    model = ImageRequest.Builder(context).data(url).size(96).build(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    // The cover's light and dark, in the accent color.
+                    colorFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(washMatrix(accent)),
+                    alpha = 0.42f,
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight(0.7f)
+                        .then(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) Modifier.blur(70.dp) else Modifier),
+                )
+            }
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                0f to Glass.Backdrop.copy(alpha = 0.1f), 0.45f to Glass.Backdrop.copy(alpha = 0.75f), 0.7f to Glass.Backdrop,
+            )))
+        }
+        return
+    }
     Crossfade(imageUrl, animationSpec = tween(900), label = "backdrop") { url ->
         Box(Modifier.fillMaxSize()) {
             if (url != null) {
@@ -330,6 +358,14 @@ fun Backdrop(imageUrl: String?, dim: Float = 0.6f) {
     }
 }
 
+/** Grey from a picture's brightness, then that grey in [c]. */
+private fun washMatrix(c: Color) = androidx.compose.ui.graphics.ColorMatrix(floatArrayOf(
+    0.299f * c.red, 0.587f * c.red, 0.114f * c.red, 0f, 0f,
+    0.299f * c.green, 0.587f * c.green, 0.114f * c.green, 0f, 0f,
+    0.299f * c.blue, 0.587f * c.blue, 0.114f * c.blue, 0f, 0f,
+    0f, 0f, 0f, 1f, 0f,
+))
+
 // ==================================================================== glass pills
 
 /** Dark liquid glass: what scrolls under it shows through, blurred and darkened. */
@@ -340,6 +376,12 @@ private fun rememberGlass(radius: Int): GlassStyle = remember(radius) {
         tint(Color.Black.copy(alpha = 0.42f))
     }
 }
+
+/** A floating bar: liquid glass over what scrolls under it, or Halftone's solid dark pill. */
+@Composable
+private fun Modifier.bar(haze: HazeState, radius: Int): Modifier =
+    if (Look.halftone) this.clip(RoundedCornerShape(radius.dp)).background(Glass.Bar)
+    else this.hazeGlass(HazeInput.Backdrop(haze), rememberGlass(radius))
 
 private data class TabSpec(val tab: Tab, val icon: ImageVector, val label: String)
 
@@ -355,14 +397,14 @@ private val Tabs = listOf(
 @Composable
 private fun TabBar(selected: Tab, haze: HazeState, onSelect: (Tab) -> Unit) {
     BoxWithConstraints(
-        Modifier.fillMaxWidth().height(66.dp).hazeGlass(HazeInput.Backdrop(haze), rememberGlass(33)).padding(5.dp),
+        Modifier.fillMaxWidth().height(66.dp).bar(haze, 33).padding(5.dp),
     ) {
         val slot = maxWidth / Tabs.size
         val index = Tabs.indexOfFirst { it.tab == selected }
         val x by animateDpAsState(slot * index, spring(dampingRatio = 0.72f, stiffness = 380f), label = "tabPill")
         Box(
             Modifier.offset(x = x).width(slot).fillMaxHeight().clip(RoundedCornerShape(28.dp))
-                .background(Color.Black.copy(alpha = 0.38f)),
+                .background(if (Look.halftone) Glass.Selected else Color.Black.copy(alpha = 0.38f)),
         )
         Row(Modifier.fillMaxSize()) {
             Tabs.forEach { spec -> TabItem(spec, spec.tab == selected, Modifier.weight(1f)) { onSelect(spec.tab) } }
@@ -372,7 +414,7 @@ private fun TabBar(selected: Tab, haze: HazeState, onSelect: (Tab) -> Unit) {
 
 @Composable
 private fun TabItem(spec: TabSpec, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val tint by androidx.compose.animation.animateColorAsState(if (on) Color.White else Color.White.copy(alpha = 0.6f), tween(250), label = "tabTint")
+    val tint by androidx.compose.animation.animateColorAsState(if (on) Glass.Accent else Color.White.copy(alpha = 0.6f), tween(250), label = "tabTint")
     // The newly selected icon gives a little hop.
     val hop by animateFloatAsState(if (on) 1.12f else 1f, spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMedium), label = "tabHop")
     Column(
@@ -391,7 +433,7 @@ private fun MiniPlayer(p: PlayerUi, haze: HazeState, vm: MainViewModel) {
     val track = p.track ?: return
     Box(
         Modifier.playerShared("player", bounds = true).fillMaxWidth().height(60.dp)
-            .hazeGlass(HazeInput.Backdrop(haze), rememberGlass(30))
+            .bar(haze, 30)
             .bounceClick(0.97f) { vm.openNowPlaying(NowPlayingMode.Cover) }
             .pointerInput(Unit) { detectVerticalDragGestures { _, d -> if (d < -12) vm.openNowPlaying() } },
     ) {
@@ -418,7 +460,7 @@ private fun MiniPlayer(p: PlayerUi, haze: HazeState, vm: MainViewModel) {
             }
             Box(Modifier.size(48.dp).bounceClick(0.8f, onClick = vm::togglePlay), Alignment.Center) {
                 val spin = slowLoadingAlpha(p.isBuffering && !p.isPlaying, p.track?.videoId)
-                if (spin < 1f) PlayPauseIcon(p.isPlaying, Color.White, Modifier.size(28.dp).alpha(1f - spin))
+                if (spin < 1f) PlayPauseIcon(p.isPlaying, Glass.Accent, Modifier.size(28.dp).alpha(1f - spin))
                 if (spin > 0f) CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp).alpha(spin))
             }
             Box(Modifier.size(48.dp).bounceClick(0.8f, enabled = p.hasNext, onClick = vm::next), Alignment.Center) {

@@ -35,6 +35,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -51,6 +52,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -80,6 +82,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -88,6 +91,8 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.yesd3v.yesify.data.CoverUrls
+import com.yesd3v.yesify.data.StreamResolver
 import com.yesd3v.yesify.data.HomeItem
 import com.yesd3v.yesify.data.HomeSection
 import com.yesd3v.yesify.data.ItemKind
@@ -104,6 +109,7 @@ val BottomChrome = 168.dp
 fun Cover(url: String?, size: Dp, radius: Dp = 10.dp, shape: Shape = RoundedCornerShape(radius), modifier: Modifier = Modifier, placeholder: ImageVector = Icons.Rounded.MusicNote) {
     Box(modifier.size(size).clip(shape).background(Glass.FillStrong), contentAlignment = Alignment.Center) {
         if (url == null) Icon(placeholder, null, tint = Glass.TextDim, modifier = Modifier.size(size / 2.6f))
+        else if (CoverUrls.isOwn(url)) DotCoverImage(url)
         else AsyncImage(
             model = ImageRequest.Builder(LocalContext.current).data(url).crossfade(true).build(),
             contentDescription = null,
@@ -117,7 +123,7 @@ fun Cover(url: String?, size: Dp, radius: Dp = 10.dp, shape: Shape = RoundedCorn
 @Composable
 fun LargeTitle(text: String, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
     Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.displaySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(twoTone(text), style = MaterialTheme.typography.displaySmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         trailing()
     }
 }
@@ -131,11 +137,24 @@ fun SectionHeader(title: String, subtitle: String = "", onMore: (() -> Unit)? = 
     ) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                Text(twoTone(title), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (onMore != null) Icon(Icons.Rounded.ChevronRight, "See all", tint = Glass.TextDim)
             }
             if (subtitle.isNotEmpty()) Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Glass.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+/**
+ * A heading in two tones: its last word (the last two of a longer heading) in the accent color, as on
+ * desktop. In liquid glass the accent is white, so it's all white.
+ */
+fun twoTone(text: String): androidx.compose.ui.text.AnnotatedString {
+    val words = text.split(' ').filter { it.isNotEmpty() }
+    val accent = if (!Look.halftone) 0 else if (words.size >= 4 && words[words.size - 2].any { it.isLetterOrDigit() }) 2 else if (words.size >= 2) 1 else 0
+    return androidx.compose.ui.text.buildAnnotatedString {
+        append(words.dropLast(accent).joinToString(" ") + if (accent > 0) " " else "")
+        if (accent > 0) withStyle(androidx.compose.ui.text.SpanStyle(color = Look.accent)) { append(words.takeLast(accent).joinToString(" ")) }
     }
 }
 
@@ -190,7 +209,8 @@ fun Tile(
             if (cover != null) cover()
             else Cover(item.imageUrl, size, shape = if (round) CircleShape else RoundedCornerShape(12.dp),
                 placeholder = when (item.kind) { ItemKind.Artist -> Icons.Rounded.Person; ItemKind.Album -> Icons.Rounded.Album; else -> Icons.Rounded.MusicNote })
-            if (item.kind == ItemKind.Mix) MixBadge(item.title, Modifier.align(Alignment.BottomStart))
+            // Yesify's own mixes have their name in their cover already.
+            if (item.kind == ItemKind.Mix && !CoverUrls.isOwn(item.imageUrl)) MixBadge(item.title, Modifier.align(Alignment.BottomStart))
             if (menu != null) ItemMenu(target, menu, menuOpen) { menuOpen = false }
         }
         Spacer(Modifier.height(8.dp))
@@ -213,27 +233,27 @@ private fun MixBadge(title: String, modifier: Modifier) {
 
 @Composable
 fun ChipGrid(items: List<HomeItem>, onItem: (HomeItem) -> Unit, menu: ItemMenuActions? = null) {
-    // Two rows that scroll sideways: genres and moods with their colour stripe.
+    // Two rows that scroll sideways: genres and moods as dotted cards, as on desktop.
     val rows = items.chunked((items.size + 1) / 2).let { if (it.size == 1) it else it.take(2) }
     val cols = (0 until (rows.maxOfOrNull { it.size } ?: 0)).map { c -> rows.mapNotNull { it.getOrNull(c) } }
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items(cols) { col ->
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { col.forEach { Chip(it, menu = menu) { onItem(it) } } }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { col.forEach { GenreCard(it, Modifier.width(176.dp), menu = menu) { onItem(it) } } }
         }
     }
 }
 
+/** A mood or genre: a picture of it as dots in its color, with its name in big wide letters (the desktop's genre cards). */
 @Composable
-fun Chip(item: HomeItem, modifier: Modifier = Modifier, menu: ItemMenuActions? = null, onClick: () -> Unit) {
-    val stripe = item.color?.let { Color(it.toInt()) } ?: Color.White
+fun GenreCard(item: HomeItem, modifier: Modifier = Modifier, menu: ItemMenuActions? = null, onClick: () -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
-    Row(
-        modifier.width(170.dp).height(54.dp).bounceClick(0.93f, onLongClick = menu?.let { { menuOpen = true } }, onClick = onClick).glass(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val url = item.imageUrl?.takeIf { CoverUrls.isGenre(it) } ?: CoverUrls.genre(item.title)
+    Box(
+        modifier.riseIn().aspectRatio(1.6f).bounceClick(0.94f, onLongClick = menu?.let { { menuOpen = true } }, onClick = onClick)
+            .clip(RoundedCornerShape(12.dp)).background(Glass.FillStrong),
     ) {
-        if (menu != null) Box { ItemMenu(item, menu, menuOpen) { menuOpen = false } }
-        Box(Modifier.width(6.dp).fillMaxHeight().background(stripe))
-        Text(item.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 12.dp))
+        DotCoverImage(url)
+        if (menu != null) ItemMenu(item, menu, menuOpen) { menuOpen = false }
     }
 }
 
@@ -252,6 +272,8 @@ data class SongMenuActions(
     /** On a saved or imported playlist's page: take a song out of it (only those [canRemove] allows). */
     val removeFromPlaylist: ((Track) -> Unit)? = null,
     val canRemove: (Track) -> Boolean = { true },
+    /** Keep it off Home and out of mixes and radio. */
+    val notInterested: ((Track) -> Unit)? = null,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -269,7 +291,11 @@ fun SongRow(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
     val source = remember { MutableInteractionSource() }
-    val highlight by animateColorAsState(if (active) Glass.FillStrong else Color.Transparent, tween(400), label = "rowActive")
+    // A finger on a song: look it up already, so it starts sooner when the tap lands.
+    LaunchedEffect(source, track.videoId) {
+        source.interactions.collect { if (it is androidx.compose.foundation.interaction.PressInteraction.Press) StreamResolver.warm(track.videoId) }
+    }
+    val highlight by animateColorAsState(if (active) Glass.Selected else Color.Transparent, tween(400), label = "rowActive")
     Row(
         Modifier.riseIn(index).pressScale(source).fillMaxWidth().padding(horizontal = 4.dp).clip(RoundedCornerShape(12.dp))
             .background(highlight)
@@ -279,7 +305,7 @@ fun SongRow(
     ) {
         if (number != null) {
             Box(Modifier.width(30.dp), contentAlignment = Alignment.CenterStart) {
-                if (active) Icon(Icons.Rounded.GraphicEq, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                if (active) Icon(Icons.Rounded.GraphicEq, null, tint = Glass.Accent, modifier = Modifier.size(18.dp))
                 else Text("$number", color = Glass.TextDim, style = MaterialTheme.typography.bodyMedium)
             }
         }
@@ -291,12 +317,12 @@ fun SongRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 AnimatedVisibility(active && number == null, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
                     Row {
-                        Icon(Icons.Rounded.GraphicEq, null, tint = Color.White, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Rounded.GraphicEq, null, tint = Glass.Accent, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(4.dp))
                     }
                 }
                 Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (dim) Glass.TextDim else Color.White, modifier = Modifier.weight(1f, fill = false))
+                    color = if (dim) Glass.TextDim else if (active && Look.halftone) Glass.Accent else Color.White, modifier = Modifier.weight(1f, fill = false))
                 if (track.explicit) {
                     Spacer(Modifier.width(6.dp))
                     ExplicitBadge()
@@ -334,7 +360,7 @@ fun SongRow(
 fun SongMenu(track: Track, menu: SongMenuActions, open: Boolean, onDismiss: () -> Unit) {
     var picking by remember { mutableStateOf(false) }
     val close = { picking = false; onDismiss() }
-    DropdownMenu(open, onDismissRequest = close, containerColor = Color(0xF0202028), shape = RoundedCornerShape(16.dp)) {
+    DropdownMenu(open, onDismissRequest = close, containerColor = Glass.Menu, shape = RoundedCornerShape(16.dp)) {
         if (picking && menu.playlists != null) {
             PlaylistPickerItems(track.asEntry(), menu.playlists, onBack = { picking = false }, onDone = close)
             return@DropdownMenu
@@ -355,6 +381,7 @@ fun SongMenu(track: Track, menu: SongMenuActions, open: Boolean, onDismiss: () -
         if (track.albumId != null) item("Go to album", Icons.Rounded.Album) { menu.goToAlbum(track) }
         if (Downloads.isDownloaded(track.videoId)) item("Remove download", Icons.Rounded.RemoveCircleOutline) { menu.removeDownload(track) }
         else item("Download", Icons.Rounded.Download) { menu.download(track) }
+        menu.notInterested?.let { hide -> item("Not interested", Icons.Rounded.Block) { hide(track) } }
         menu.removeFromPlaylist?.takeIf { menu.canRemove(track) }?.let { remove ->
             DropdownMenuItem(
                 text = { Text("Remove from this playlist", fontWeight = FontWeight.SemiBold, color = Color(0xFFFF6B6B)) },
@@ -372,6 +399,7 @@ class ItemMenuActions(
     val isSaved: (HomeItem) -> Boolean,
     val toggleSave: (HomeItem) -> Unit,
     val deletePlaylist: (String) -> Unit,
+    val notInterested: ((HomeItem) -> Unit)? = null,
 )
 
 @Composable
@@ -379,7 +407,7 @@ fun ItemMenu(item: HomeItem, menu: ItemMenuActions, open: Boolean, onDismiss: ()
     var picking by remember { mutableStateOf(false) }
     val close = { picking = false; onDismiss() }
     val playlists = menu.songs.playlists
-    DropdownMenu(open, onDismissRequest = close, containerColor = Color(0xF0202028), shape = RoundedCornerShape(16.dp)) {
+    DropdownMenu(open, onDismissRequest = close, containerColor = Glass.Menu, shape = RoundedCornerShape(16.dp)) {
         if (picking && playlists != null) {
             PlaylistPickerItems(item.asEntry(), playlists, onBack = { picking = false }, onDone = close)
             return@DropdownMenu
@@ -406,6 +434,10 @@ fun ItemMenu(item: HomeItem, menu: ItemMenuActions, open: Boolean, onDismiss: ()
             entry(if (saved) "Remove from Library" else "Save to Library", if (saved) Icons.Rounded.RemoveCircleOutline else Icons.Rounded.LibraryAdd) { menu.toggleSave(item) }
         }
         if (own) entry("Delete playlist", Icons.Rounded.Delete) { menu.deletePlaylist(item.id!!) }
+        else menu.notInterested?.let { hide ->
+            if (item.kind != ItemKind.Mix || !CoverUrls.isOwn(item.imageUrl))
+                entry(if (item.kind == ItemKind.Artist) "Don't recommend this artist" else "Not interested", Icons.Rounded.Block) { hide(item) }
+        }
     }
 }
 
@@ -429,7 +461,7 @@ fun ExplicitBadge() {
 fun PillButton(label: String, icon: ImageVector, primary: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
         modifier.height(46.dp).bounceClick(0.93f, onClick = onClick).clip(RoundedCornerShape(23.dp))
-            .then(if (primary) Modifier.background(Color.White) else Modifier.glass(23.dp, strong = true))
+            .then(if (primary) Modifier.background(Glass.Accent) else Modifier.glass(23.dp, strong = true))
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,

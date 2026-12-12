@@ -14,7 +14,6 @@ import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
-import org.schabi.newpipe.extractor.stream.StreamInfo
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -42,15 +41,62 @@ object StreamResolver {
         }
     }
 
+    /** Lookups running now, shared so a song that's being warmed isn't looked up twice when it's played. */
+    private val pending = ConcurrentHashMap<String, java.util.concurrent.CompletableFuture<String>>()
+    /** Warming runs two lookups at most; more would slow the one you actually tap. */
+    private val warmer = java.util.concurrent.Executors.newFixedThreadPool(2) { r -> Thread(r, "yesify-warm").apply { isDaemon = true; priority = Thread.MIN_PRIORITY + 1 } }
+    private val warming = java.util.concurrent.atomic.AtomicInteger()
+
     /** Blocking: call off the main thread (ExoPlayer's loader thread does). */
     fun audioUrl(videoId: String): String {
-        val now = System.currentTimeMillis()
-        cache[videoId]?.let { if (now - it.at < LINK_LIFE_MS) return it.url }
+        cached(videoId)?.let { return it }
+        val mine = java.util.concurrent.CompletableFuture<String>()
+        val running = pending.putIfAbsent(videoId, mine)
+        if (running != null) {
+            try { return running.get(45, TimeUnit.SECONDS) } catch (e: java.util.concurrent.ExecutionException) { throw e.cause ?: e }
+        }
+        try {
+            val url = lookUp(videoId)
+            mine.complete(url)
+            return url
+        } catch (e: Throwable) {
+            mine.completeExceptionally(e)
+            throw e
+        } finally {
+            pending.remove(videoId, mine)
+        }
+    }
+
+    /**
+     * Gets a song ready to start at once, like the desktop's Warm: looks its audio link up in the background
+     * (the likely next tap: the next song in the queue, the first song of a list you opened, a song you're
+     * pressing). Does nothing if it's downloaded, already known, already being looked up, or two lookups are
+     * running already.
+     */
+    fun warm(videoId: String?) {
+        if (videoId == null || Downloads.isDownloaded(videoId) || cached(videoId) != null || pending.containsKey(videoId)) return
+        if (warming.incrementAndGet() > 2) { warming.decrementAndGet(); return }
+        warmer.execute {
+            try { audioUrl(videoId) } catch (_: Throwable) { /* best effort: playing it will say why */ }
+            finally { warming.decrementAndGet() }
+        }
+    }
+
+    private fun cached(videoId: String): String? =
+        cache[videoId]?.takeIf { System.currentTimeMillis() - it.at < LINK_LIFE_MS }?.url
+
+    private fun lookUp(videoId: String): String {
         ensureInit()
-        val info = StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$videoId")
-        val best = pickAudio(info.audioStreams)
+        val started = System.currentTimeMillis()
+        // Only the audio links: StreamInfo.getInfo also parses related videos, comments' dates and more that
+        // Yesify never uses (and the pinned extractor build ships without its time-ago patterns).
+        val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=$videoId")
+        extractor.fetchPage()
+        val best = pickAudio(extractor.audioStreams)
             ?: error("No audio stream for $videoId")
-        cache[videoId] = Cached(best.content, now)
+        android.util.Log.d("Yesify", "audio link for $videoId in ${System.currentTimeMillis() - started} ms")
+        cache[videoId] = Cached(best.content, System.currentTimeMillis())
+        if (cache.size > 300) cache.entries.removeIf { System.currentTimeMillis() - it.value.at > LINK_LIFE_MS }
         return best.content
     }
 

@@ -147,6 +147,12 @@ class Library(dir: File) {
         save()
     }
 
+    /** Forgets what you've played (Home's mixes and stats start over). */
+    fun clearHistory() {
+        _history.value = emptyList()
+        save()
+    }
+
     /** Most recent first, each song once. */
     fun recentTracks(max: Int = 20): List<Track> = _history.value.map { it.track }.distinctBy { it.videoId }.take(max)
 

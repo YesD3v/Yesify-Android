@@ -19,6 +19,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -28,6 +29,7 @@ import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.yesd3v.yesify.R
 import com.yesd3v.yesify.data.Downloads
+import com.yesd3v.yesify.data.Sound
 import com.yesd3v.yesify.data.StreamResolver
 import com.yesd3v.yesify.data.Track
 import com.yesd3v.yesify.ui.MainActivity
@@ -52,6 +54,7 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
 
         Downloads.init(filesDir)
+        Sound.init(this)
         val http = OkHttpDataSource.Factory(OkHttpClient()).setUserAgent(StreamResolver.USER_AGENT)
         // Downloaded songs play from the phone; the rest stream.
         val resolving = ResolvingDataSource.Factory(DefaultDataSource.Factory(this, http)) { spec ->
@@ -72,6 +75,8 @@ class PlaybackService : MediaSessionService() {
             )
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
+            // Start as soon as half a second is in (the default waits for a full second, two after a stall).
+            .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(30_000, 60_000, 500, 1_500).build())
             .build()
 
         // A link can expire or be refused (403): look it up again once, then skip the song. A song YouTube
@@ -107,12 +112,31 @@ class PlaybackService : MediaSessionService() {
                 }
             }
 
+            // Yesify's equalizer and volume boost (Settings → Sound) sit on the player's audio.
+            override fun onAudioSessionIdChanged(audioSessionId: Int) = Sound.attach(audioSessionId)
+
+            private var switchedAt = 0L
+
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && switchedAt > 0) {
+                    android.util.Log.d("Yesify", "started in ${android.os.SystemClock.elapsedRealtime() - switchedAt} ms")
+                    switchedAt = 0
+                }
                 if (isPlaying) failures = 0
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (mediaItem?.mediaId != retried) retried = null
+                switchedAt = android.os.SystemClock.elapsedRealtime()
+                warmNext()
+            }
+
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) = warmNext()
+
+            /** Look the next song up now, so skipping to it (or reaching it) starts at once. */
+            fun warmNext() {
+                val next = player.nextMediaItemIndex.takeIf { it != C.INDEX_UNSET } ?: return
+                StreamResolver.warm(player.getMediaItemAt(next).mediaId)
             }
         })
 
@@ -120,6 +144,9 @@ class PlaybackService : MediaSessionService() {
             this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+
+        Sound.playerVolume = { player.volume = it }
+        Sound.attach(player.audioSessionId)
 
         session = MediaSession.Builder(this, player)
             .setSessionActivity(open)
@@ -155,6 +182,8 @@ class PlaybackService : MediaSessionService() {
             release()
         }
         session = null
+        Sound.playerVolume = null
+        Sound.release()
         super.onDestroy()
     }
 

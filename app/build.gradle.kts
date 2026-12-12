@@ -20,8 +20,8 @@ android {
         targetSdk = 36
         // Releases are dated, like the desktop app's: v2026.11.27 (a second one that day: 2026.11.27.2).
         // The in-app updater compares versionName with the latest GitHub release's tag.
-        versionCode = 2026121100
-        versionName = "2026.12.11"
+        versionCode = 2026121200
+        versionName = "2026.12.12"
     }
 
     // Every build is signed with the Yesify key (outside the repo, see keystore.properties), so a
@@ -64,7 +64,6 @@ android {
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 
-
 dependencies {
     coreLibraryDesugaring(libs.desugar)
 
@@ -87,7 +86,10 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.okhttp)
     implementation(libs.okhttp)
-    implementation(libs.newpipe.extractor)
+    // Pinned to the commit that plays "made for kids" songs (TeamNewPipe/NewPipeExtractor PR #1597) until it's
+    // released. Its build lists its time-ago patterns under a coordinate JitPack can't serve; Yesify never
+    // parses dates through it (StreamResolver asks only for audio links), so they're left out.
+    implementation(libs.newpipe.extractor) { exclude(group = "com.github.EspoTek", module = "timeago-parser") }
     implementation(libs.haze)
     implementation(libs.haze.glass)
     implementation(libs.haze.blur)

@@ -22,17 +22,29 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** The desktop app's "bold glass": white accents on a dark, cover-tinted backdrop, heavy type. */
+/**
+ * The colors every screen uses. Liquid glass: the desktop's "bold glass", white accents on a dark,
+ * cover-tinted backdrop. Halftone: flat near-black panels and one accent color (see [Look]).
+ */
 object Glass {
-    val Fill = Color.White.copy(alpha = 0.08f)
-    val FillStrong = Color.White.copy(alpha = 0.14f)
-    val Edge = Color.White.copy(alpha = 0.14f)
-    val TextDim = Color.White.copy(alpha = 0.62f)
-    val Backdrop = Color(0xFF0B0B0F)
+    val Fill: Color get() = if (Look.halftone) Color(0xFF161716) else Color.White.copy(alpha = 0.08f)
+    val FillStrong: Color get() = if (Look.halftone) Color(0xFF1F201F) else Color.White.copy(alpha = 0.14f)
+    val Edge: Color get() = if (Look.halftone) Color.Transparent else Color.White.copy(alpha = 0.14f)
+    val TextDim: Color get() = Color.White.copy(alpha = 0.62f)
+    val Backdrop: Color get() = if (Look.halftone) Color(0xFF0A0B0A) else Color(0xFF0B0B0F)
+    /** Play buttons, the selected tab, what's playing, the second word of a heading. White in liquid glass. */
+    val Accent: Color get() = Look.accent
+    /** A selected row or chip. */
+    val Selected: Color get() = if (Look.halftone) Look.accent.copy(alpha = 0.19f) else Color.White.copy(alpha = 0.14f)
+    /** Menus and sheets. */
+    val Menu: Color get() = if (Look.halftone) Color(0xFF1A1B1A) else Color(0xF0202028)
+    /** Halftone's floating bars: solid, a shade above the page. */
+    val Bar = Color(0xF7111211)
 }
 
 fun Modifier.glass(radius: Dp = 24.dp, strong: Boolean = false, shape: Shape = RoundedCornerShape(radius)): Modifier =
-    this.clip(shape)
+    if (Look.halftone) this.clip(shape).background(if (strong) Glass.FillStrong else Glass.Fill, shape)
+    else this.clip(shape)
         .background(if (strong) Glass.FillStrong else Glass.Fill, shape)
         .border(1.dp, Glass.Edge, shape)
 
@@ -41,12 +53,12 @@ private val Scheme = darkColorScheme(
     onPrimary = Color.Black,
     secondary = Color.White,
     onSecondary = Color.Black,
-    background = Glass.Backdrop,
+    background = Color(0xFF0B0B0F),
     onBackground = Color.White,
-    surface = Glass.Backdrop,
+    surface = Color(0xFF0B0B0F),
     onSurface = Color.White,
     surfaceVariant = Color(0xFF1C1C22),
-    onSurfaceVariant = Glass.TextDim,
+    onSurfaceVariant = Color.White.copy(alpha = 0.62f),
 )
 
 private val Type = Typography(

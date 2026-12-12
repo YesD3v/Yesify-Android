@@ -3,6 +3,15 @@
 
 package com.yesd3v.yesify.ui
 
+import androidx.compose.animation.core.animate
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.unit.Velocity
+import kotlinx.coroutines.launch
 import androidx.compose.ui.draw.alpha
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -104,6 +113,32 @@ fun NowPlayingScreen(vm: MainViewModel) {
     val isLiked = liked.any { it.videoId == track.videoId }
     var dragY by remember { mutableFloatStateOf(0f) }
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val closeAt = with(density) { 140.dp.toPx() }
+    // Let go: far enough (or flicked) closes it, otherwise it springs back.
+    val release: (Float) -> Unit = { velocity ->
+        if (dragY > closeAt || (dragY > 24f && velocity > 2200f)) vm.closeNowPlaying()
+        else if (dragY > 0f) scope.launch { animate(dragY, 0f, animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f)) { v, _ -> dragY = v } }
+    }
+    // Dragging down anywhere closes it: on the cover and controls directly, and on the lyrics or the queue
+    // once they're scrolled to the top (what they don't use of the pull moves the player).
+    val pullDown = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (dragY > 0f && available.y < 0f) { val used = maxOf(available.y, -dragY); dragY += used; return Offset(0f, used) }
+                return Offset.Zero
+            }
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y > 0f) { dragY += available.y; return Offset(0f, available.y) }
+                return Offset.Zero
+            }
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dragY <= 0f) return Velocity.Zero
+                release(available.y)
+                return available
+            }
+        }
+    }
 
     Box(
         Modifier.playerShared("player", bounds = true).fillMaxSize()
@@ -112,16 +147,25 @@ fun NowPlayingScreen(vm: MainViewModel) {
             .background(Glass.Backdrop),
     ) {
         Backdrop(track.imageUrl, dim = 0.5f)
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-            // Grabber: drag down (or tap) to close.
+        Column(
+            Modifier.fillMaxSize().nestedScroll(pullDown)
+                .pointerInput(Unit) {
+                    val tracker = VelocityTracker()
+                    detectVerticalDragGestures(
+                        onDragStart = { tracker.resetTracking() },
+                        onDragEnd = { release(tracker.calculateVelocity().y) },
+                        onDragCancel = { release(0f) },
+                    ) { change, d ->
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        change.consume()
+                        dragY = (dragY + d).coerceAtLeast(0f)
+                    }
+                }
+                .statusBarsPadding().navigationBarsPadding(),
+        ) {
+            // Grabber: tap to close (or drag down anywhere).
             Box(
                 Modifier.fillMaxWidth().height(36.dp)
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onDragEnd = { if (dragY > with(density) { 140.dp.toPx() }) vm.closeNowPlaying(); dragY = 0f },
-                            onDragCancel = { dragY = 0f },
-                        ) { _, d -> dragY = (dragY + d).coerceAtLeast(0f) }
-                    }
                     .clickable { vm.closeNowPlaying() },
                 contentAlignment = Alignment.Center,
             ) { Box(Modifier.size(42.dp, 5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.45f))) }
@@ -159,7 +203,7 @@ fun NowPlayingScreen(vm: MainViewModel) {
                     Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
                         val spin = slowLoadingAlpha(p.isBuffering && !p.isPlaying, p.track?.videoId)
                         if (spin < 1f) Box(Modifier.size(76.dp).alpha(1f - spin).bounceClick(0.8f, onClick = vm::togglePlay), Alignment.Center) {
-                            PlayPauseIcon(p.isPlaying, Color.White, Modifier.size(56.dp))
+                            PlayPauseIcon(p.isPlaying, if (Look.halftone) Glass.Accent else Color.White, Modifier.size(56.dp))
                         }
                         if (spin > 0f) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(54.dp).alpha(spin))
                     }
@@ -231,8 +275,8 @@ private fun BigButton(icon: ImageVector, label: String, size: androidx.compose.u
 
 @Composable
 private fun ToggleButton(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) {
-    val bg by animateColorAsState(if (on) Color.White.copy(alpha = 0.22f) else Color.Transparent, tween(220), label = "toggleBg")
-    val tint by animateColorAsState(if (on) Color.White else Glass.TextDim, tween(220), label = "toggleTint")
+    val bg by animateColorAsState(if (on) Glass.Selected else Color.Transparent, tween(220), label = "toggleBg")
+    val tint by animateColorAsState(if (on) (if (Look.halftone) Glass.Accent else Color.White) else Glass.TextDim, tween(220), label = "toggleTint")
     Box(
         Modifier.size(44.dp).bounceClick(0.8f, onClick = onClick).clip(CircleShape).background(bg),
         contentAlignment = Alignment.Center,
@@ -267,7 +311,7 @@ fun SeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) {
             contentAlignment = Alignment.CenterStart,
         ) {
             Box(Modifier.fillMaxWidth().height(thick.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.25f))) {
-                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(Color.White))
+                Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(if (Look.halftone) Glass.Accent else Color.White))
             }
         }
         Row {

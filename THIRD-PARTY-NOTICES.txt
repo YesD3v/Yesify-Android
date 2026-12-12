@@ -6,7 +6,8 @@ open-source components below. Each stays under its own license.
 
   Component                           License             Copyright
   ----------------------------------  ------------------  -------------------------
-  NewPipe Extractor 0.27.1            GPL-3.0-or-later    Team NewPipe
+  NewPipe Extractor (commit           GPL-3.0-or-later    Team NewPipe
+  bada8e5, after 0.27.1)
   AndroidX, Jetpack Compose, Media3,  Apache-2.0          The Android Open Source
   Material icons                                          Project
   Kotlin, kotlinx.coroutines,         Apache-2.0          JetBrains s.r.o. and
@@ -25,6 +26,8 @@ open-source components below. Each stays under its own license.
 
 Source code:
   NewPipe Extractor   https://github.com/TeamNewPipe/NewPipeExtractor
+                      (this build: github.com/EspoTek/NewPipeExtractor, commit
+                      bada8e565528f18511f8141fed1e350ca6c48332, TeamNewPipe pull 1597)
   Mozilla Rhino       https://github.com/mozilla/rhino
   desugar_jdk_libs    https://github.com/google/desugar_jdk_libs
 

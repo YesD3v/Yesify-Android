@@ -60,6 +60,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -74,6 +75,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import com.yesd3v.yesify.data.Prefs
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -121,6 +123,7 @@ fun rememberSongMenu(vm: MainViewModel): SongMenuActions {
         download = { vm.download(listOf(it)) },
         removeDownload = { vm.removeDownloads(listOf(it)) },
         playlists = PlaylistActions(mine, vm::addToPlaylist, { vm.newPlaylist(it) }, lists, vm::addToSaved),
+        notInterested = { vm.notInterested(it) },
     )
 }
 
@@ -134,6 +137,7 @@ fun rememberItemMenu(vm: MainViewModel): ItemMenuActions {
         isSaved = vm::isSaved,
         toggleSave = vm::toggleSave,
         deletePlaylist = { id -> vm.library.playlist(id)?.let(vm::askDeletePlaylist) },
+        notInterested = { vm.notInterested(it) },
     )
 }
 
@@ -145,14 +149,21 @@ fun HomeScreen(vm: MainViewModel) {
     val player by vm.player.collectAsStateWithLifecycle()
     val menu = rememberSongMenu(vm)
     val itemMenu = rememberItemMenu(vm)
+    val history by vm.library.history.collectAsStateWithLifecycle()
+    val hiddenSongs by Prefs.hiddenSongs.collectAsStateWithLifecycle()
+    val hiddenItems by Prefs.hiddenItems.collectAsStateWithLifecycle()
+    val sections = remember(home.sections, hiddenSongs, hiddenItems) { vm.visibleHome(home.sections) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = BottomChrome)) {
         item {
             Column(Modifier.statusBarsPadding()) {
                 LargeTitle(home.greeting.ifEmpty { "Home" }) {
                     if (home.building) CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp).padding(end = 4.dp))
                     else IconButton(onClick = vm::buildHome) { Icon(Icons.Rounded.Refresh, "New picks", tint = Color.White) }
+                    IconButton(onClick = vm::openSettings) { Icon(Icons.Rounded.Settings, "Settings", tint = Color.White) }
                 }
-                home.stats?.let { StatsCard(it) }
+                if (home.sections.isNotEmpty() || home.stats != null)
+                    MyMixHero(player.track?.imageUrl ?: history.firstOrNull()?.track?.imageUrl, player.isPlaying, vm::playMyMix)
+                home.stats?.let { Spacer(Modifier.height(8.dp)); StatsCard(it) }
             }
         }
         home.message?.let { item { Message(it) } }
@@ -161,7 +172,7 @@ fun HomeScreen(vm: MainViewModel) {
             Text("Play a few songs and Home fills up with mixes and artists picked for you.",
                 style = MaterialTheme.typography.bodyMedium, color = Glass.TextDim, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         }
-        items(home.sections, key = { "h:" + it.title }) { s ->
+        items(sections, key = { "h:" + it.title }) { s ->
             SectionView(s, vm::openItem, { vm.openMore(s) }, menu, player.track?.videoId, itemMenu)
         }
     }
@@ -240,7 +251,11 @@ fun LibraryScreen(vm: MainViewModel) {
     LazyVerticalGrid(GridCells.Adaptive(156.dp), Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = BottomChrome),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item(span = { GridItemSpan(maxLineSpan) }) { LargeTitle("Library", Modifier.statusBarsPadding().offset(x = (-16).dp)) }
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            LargeTitle("Library", Modifier.statusBarsPadding().offset(x = (-16).dp)) {
+                IconButton(onClick = vm::openSettings, modifier = Modifier.offset(x = 16.dp)) { Icon(Icons.Rounded.Settings, "Settings", tint = Color.White) }
+            }
+        }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LibraryRow("New playlist", "Songs, radios, albums and playlists, together", {
@@ -311,12 +326,14 @@ private fun LibraryRow(title: String, subtitle: String, cover: @Composable () ->
     }
 }
 
-/** Liked Songs' own cover: a heart on a purple-blue gradient, as on desktop. */
+/** Liked Songs' own cover: a heart on a purple-blue gradient (in Halftone, the accent darkening away), as on desktop. */
 @Composable
 fun LikedCover(size: androidx.compose.ui.unit.Dp) {
+    val colors = if (Look.halftone) listOf(androidx.compose.ui.graphics.lerp(Look.accent, Color.Black, 0.25f), androidx.compose.ui.graphics.lerp(Look.accent, Color.Black, 0.8f))
+        else listOf(Color(0xFF4A2BD8), Color(0xFF8C7BFF), Color(0xFFB9F3E4))
     Box(
         Modifier.size(size).clip(RoundedCornerShape(size / 6))
-            .background(Brush.linearGradient(listOf(Color(0xFF4A2BD8), Color(0xFF8C7BFF), Color(0xFFB9F3E4)))),
+            .background(Brush.linearGradient(colors)),
         contentAlignment = Alignment.Center,
     ) { Icon(Icons.Rounded.Favorite, null, tint = Color.White, modifier = Modifier.size(size * 0.42f)) }
 }
@@ -398,21 +415,13 @@ fun SearchScreen(vm: MainViewModel) {
     }
 }
 
-/** Genres and moods as two columns of coloured cards. */
+/** Genres and moods as two columns of dotted cards. */
 @Composable
 private fun CategoryGrid(items: List<HomeItem>, onItem: (HomeItem) -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         items.chunked(2).forEach { pair ->
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                pair.forEach { item ->
-                    val c = item.color?.let { Color(it.toInt()) } ?: Color(0xFF555566)
-                    Box(
-                        Modifier.weight(1f).riseIn().bounceClick(0.94f) { onItem(item) }.height(84.dp).clip(RoundedCornerShape(14.dp))
-                            .background(Brush.linearGradient(listOf(c.copy(alpha = 0.85f), c.copy(alpha = 0.35f))))
-                            .padding(12.dp),
-                        contentAlignment = Alignment.BottomStart,
-                    ) { Text(item.title, fontWeight = FontWeight.Black, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                }
+                pair.forEach { item -> GenreCard(item, Modifier.weight(1f)) { onItem(item) } }
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
@@ -574,7 +583,7 @@ private fun DownloadAllButton(songs: List<com.yesd3v.yesify.data.Track>, kind: I
     }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
-        containerColor = Color(0xF0202028),
+        containerColor = Glass.Menu,
         title = { Text("Remove downloads?", fontWeight = FontWeight.Bold) },
         text = { Text("The ${unique.size} songs of this ${if (kind == ItemKind.Album) "album" else "playlist"} will be removed from your phone. You can download them again any time.") },
         confirmButton = { TextButton({ confirm = false; vm.removeDownloads(unique) }) { Text("Remove", color = Color(0xFFFF6B6B), fontWeight = FontWeight.Bold) } },
@@ -723,7 +732,7 @@ private fun UserPlaylistHeader(pl: UserPlaylist, vm: MainViewModel) {
                 Box(Modifier.size(46.dp).bounceClick { menuOpen = true }.glass(23.dp, strong = true), Alignment.Center) {
                     Icon(Icons.Rounded.MoreHoriz, "More", tint = Color.White)
                 }
-                DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }, containerColor = Color(0xF0202028), shape = RoundedCornerShape(16.dp)) {
+                DropdownMenu(menuOpen, onDismissRequest = { menuOpen = false }, containerColor = Glass.Menu, shape = RoundedCornerShape(16.dp)) {
                     DropdownMenuItem(text = { Text("Rename", fontWeight = FontWeight.SemiBold) }, leadingIcon = { Icon(Icons.Rounded.Edit, null, tint = Color.White) },
                         onClick = { menuOpen = false; vm.renamePlaylist(pl) })
                     DropdownMenuItem(text = { Text("Delete playlist", fontWeight = FontWeight.SemiBold, color = Color(0xFFFF6B6B)) },

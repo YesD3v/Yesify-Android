@@ -217,7 +217,7 @@ class YouTubeMusic(private val http: OkHttpClient = defaultClient) {
             title = text(header?.opt("title")),
             subtitle = listOf(owner, text(header?.opt("secondSubtitle")).replace(" • ", " · ")).filter { it.isNotEmpty() }.joinToString(" · "),
             description = description.take(400),
-            imageUrl = image(header?.opt("thumbnail"), 900),
+            imageUrl = CoverUrls.ownCover(browseId, text(header?.opt("title")), owner) ?: image(header?.opt("thumbnail"), 900),
             songs = songs.distinctBy { it.videoId },
             sections = carousels(json).filter { it.items.isNotEmpty() },
         )
@@ -369,14 +369,17 @@ class YouTubeMusic(private val http: OkHttpClient = defaultClient) {
                 val be = n.o("clickCommand")?.o("browseEndpoint") ?: return null
                 val id = be.s("browseId") ?: return null
                 val color = n.o("solid")?.optLong("leftStripeColor")?.takeIf { n.o("solid")?.has("leftStripeColor") == true }
-                return HomeItem(ItemKind.Category, text(n.opt("buttonText")), id = id, params = be.s("params"), color = color?.and(0xFFFFFFFFL))
+                val title = text(n.opt("buttonText"))
+                return HomeItem(ItemKind.Category, title, id = id, params = be.s("params"), color = color?.and(0xFFFFFFFFL), imageUrl = CoverUrls.genre(title))
             }
             "musicTwoRowItemRenderer" -> {
                 val nav = n.o("navigationEndpoint")
                 val id = browseIdOf(nav) ?: return null // a song or video
                 val subtitle = text(n.opt("subtitle")).replace(" • ", " · ")
                 val k = itemKind(pageType(nav)) ?: return null
-                return HomeItem(k, text(n.opt("title")), subtitle, id, imageUrl = image(n.opt("thumbnailRenderer"), 400))
+                val title = text(n.opt("title"))
+                val own = if (k == ItemKind.Playlist) CoverUrls.ownCover(id, title, subtitle) else null
+                return HomeItem(k, title, subtitle, id, imageUrl = own ?: image(n.opt("thumbnailRenderer"), 400))
             }
             "musicResponsiveListItemRenderer" -> {
                 val nav = n.o("navigationEndpoint")
@@ -388,7 +391,8 @@ class YouTubeMusic(private val http: OkHttpClient = defaultClient) {
                 val parts = sub.split(" • ").toMutableList()
                 if (parts.size > 1 && parts[0] in setOf("Artist", "Playlist")) parts.removeAt(0)
                 val k = itemKind(pageType(nav)) ?: return null
-                return HomeItem(k, title, parts.joinToString(" · "), id, imageUrl = image(n.opt("thumbnail"), 400))
+                val own = if (k == ItemKind.Playlist) CoverUrls.ownCover(id, title, sub) else null
+                return HomeItem(k, title, parts.joinToString(" · "), id, imageUrl = own ?: image(n.opt("thumbnail"), 400))
             }
         }
         return null

@@ -220,7 +220,7 @@ fun EntryRow(pl: UserPlaylist, index: Int, e: HomeItem, active: Boolean, own: Us
         }
         Box {
             IconButton(onClick = { open = true }) { Icon(Icons.Rounded.MoreHoriz, "More", tint = Glass.TextDim) }
-            DropdownMenu(open, onDismissRequest = close, containerColor = Color(0xF0202028), shape = RoundedCornerShape(16.dp)) {
+            DropdownMenu(open, onDismissRequest = close, containerColor = Glass.Menu, shape = RoundedCornerShape(16.dp)) {
                 val playlists = menu.songs.playlists
                 if (picking && playlists != null) {
                     PlaylistPickerItems(e, playlists, onBack = { picking = false }, onDone = close)
@@ -261,7 +261,7 @@ fun PlaylistDialogs(vm: MainViewModel) {
             onDone = { vm.confirmRename(d.id, it) }, onDismiss = vm::dismissPlaylistDialog)
         is PlaylistDialog.Delete -> AlertDialog(
             onDismissRequest = vm::dismissPlaylistDialog,
-            containerColor = Color(0xF0202028),
+            containerColor = Glass.Menu,
             title = { Text("Delete “${d.name}”?", fontWeight = FontWeight.Bold) },
             text = { Text("The playlist goes away. The songs, radios and albums in it stay where they are.") },
             confirmButton = { TextButton({ vm.confirmDelete(d.id) }) { Text("Delete", color = Color(0xFFFF6B6B), fontWeight = FontWeight.Bold) } },
@@ -278,7 +278,7 @@ private fun NameDialog(title: String, initial: String, action: String, onDone: (
     LaunchedEffect(Unit) { delay(100); runCatching { focus.requestFocus() } }
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color(0xF0202028),
+        containerColor = Glass.Menu,
         title = { Text(title, fontWeight = FontWeight.Bold) },
         text = {
             TextField(
