@@ -31,7 +31,10 @@ import com.yesd3v.yesify.data.Downloads
 import com.yesd3v.yesify.data.StreamResolver
 import com.yesd3v.yesify.data.Track
 import com.yesd3v.yesify.ui.MainActivity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import okhttp3.OkHttpClient
+import java.io.IOException
 
 /**
  * Plays the queue in the background with ExoPlayer, and shows it on the lock screen and in the
@@ -43,6 +46,7 @@ class PlaybackService : MediaSessionService() {
 
     private var session: MediaSession? = null
     private var retried: String? = null
+    private var failures = 0 // songs in a row that wouldn't play
 
     override fun onCreate() {
         super.onCreate()
@@ -53,7 +57,11 @@ class PlaybackService : MediaSessionService() {
         val resolving = ResolvingDataSource.Factory(DefaultDataSource.Factory(this, http)) { spec ->
             if (spec.uri.scheme != SCHEME) return@Factory spec
             val id = spec.uri.lastPathSegment!!
-            Downloads.file(id)?.let { spec.withUri(Uri.fromFile(it)) } ?: spec.withUri(StreamResolver.audioUrl(id).toUri())
+            Downloads.file(id)?.let { spec.withUri(Uri.fromFile(it)) } ?: spec.withUri(
+                try { StreamResolver.audioUrl(id).toUri() }
+                catch (e: IOException) { throw e }
+                catch (e: Exception) { throw SongUnavailable(StreamResolver.reason(e), StreamResolver.isGone(e), e) }
+            )
         }
 
         val player = ExoPlayer.Builder(this)
@@ -66,20 +74,41 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
-        // A link can expire or be refused (403): look it up again once, then skip the song.
+        // A link can expire or be refused (403): look it up again once, then skip the song. A song YouTube
+        // won't play at all (not out yet where you are, removed...) is skipped straight away. After a few
+        // songs in a row that won't play, it stops and says why, instead of skipping through the whole
+        // queue (and the radio added after it) for ever.
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                val id = player.currentMediaItem?.mediaId ?: return
+                val item = player.currentMediaItem ?: return
+                val id = item.mediaId
                 StreamResolver.forget(id)
-                if (retried != id) {
+                val problem = generateSequence<Throwable>(error) { it.cause }.filterIsInstance<SongUnavailable>().firstOrNull()
+                if (retried != id && problem?.gone != true) {
                     retried = id
                     player.prepare()
                     player.play()
-                } else if (player.hasNextMediaItem()) {
+                    return
+                }
+                failures++
+                val why = problem?.message ?: StreamResolver.reason(error)
+                val title = item.mediaMetadata.title ?: "this song"
+                if (failures < minOf(MAX_FAILURES, player.mediaItemCount) && player.hasNextMediaItem()) {
+                    _notices.value = Notice("Skipped “$title”: $why")
                     player.seekToNextMediaItem()
                     player.prepare()
                     player.play()
+                } else {
+                    _notices.value = Notice(
+                        if (failures == 1) "Couldn't play “$title”: $why"
+                        else "Stopped: $failures songs in a row wouldn't play ($why)"
+                    )
+                    failures = 0 // pressing play or next tries again
                 }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) failures = 0
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -129,8 +158,19 @@ class PlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
+    /** Why a song couldn't be looked up, in words for the person listening. [gone]: trying again won't help. */
+    class SongUnavailable(message: String, val gone: Boolean, cause: Throwable) : IOException(message, cause)
+
+    /** Something the player has to tell the person (a song skipped, playback stopped). */
+    data class Notice(val text: String, val at: Long = System.nanoTime())
+
     companion object {
         const val SCHEME = "yesify"
+        private const val MAX_FAILURES = 5
+
+        private val _notices = MutableStateFlow<Notice?>(null)
+        /** Shown by the app as a toast (the service and the app run in the same process). */
+        val notices: StateFlow<Notice?> = _notices
 
         fun uriFor(videoId: String): Uri = "$SCHEME://track/$videoId".toUri()
 

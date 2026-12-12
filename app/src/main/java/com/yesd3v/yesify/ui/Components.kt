@@ -3,6 +3,7 @@
 
 package com.yesd3v.yesify.ui
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.scaleIn
@@ -447,4 +448,24 @@ fun Message(text: String, modifier: Modifier = Modifier) {
 fun formatTime(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
+}
+
+/**
+ * How visible a play button's loading spinner is: 0 for the first 1.5 s of loading (most songs start well
+ * before), then it fades in. [key] restarts the wait for each new song.
+ */
+@Composable
+fun slowLoadingAlpha(loading: Boolean, key: Any?): Float {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(loading, key) {
+        shown = false
+        if (loading) {
+            kotlinx.coroutines.delay(1500)
+            shown = true
+        }
+    }
+    val visible = shown && loading
+    return androidx.compose.animation.core.animateFloatAsState(
+        if (visible) 1f else 0f, tween(if (visible) 400 else 150), label = "slowLoading",
+    ).value
 }

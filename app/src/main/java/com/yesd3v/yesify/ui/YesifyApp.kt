@@ -3,6 +3,7 @@
 
 package com.yesd3v.yesify.ui
 
+import androidx.compose.ui.draw.alpha
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -416,8 +417,9 @@ private fun MiniPlayer(p: PlayerUi, haze: HazeState, vm: MainViewModel) {
                 }
             }
             Box(Modifier.size(48.dp).bounceClick(0.8f, onClick = vm::togglePlay), Alignment.Center) {
-                if (p.isBuffering && !p.isPlaying) CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp))
-                else PlayPauseIcon(p.isPlaying, Color.White, Modifier.size(28.dp))
+                val spin = slowLoadingAlpha(p.isBuffering && !p.isPlaying, p.track?.videoId)
+                if (spin < 1f) PlayPauseIcon(p.isPlaying, Color.White, Modifier.size(28.dp).alpha(1f - spin))
+                if (spin > 0f) CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(22.dp).alpha(spin))
             }
             Box(Modifier.size(48.dp).bounceClick(0.8f, enabled = p.hasNext, onClick = vm::next), Alignment.Center) {
                 Icon(Icons.Rounded.FastForward, "Next", tint = if (p.hasNext) Color.White else Glass.TextDim, modifier = Modifier.size(34.dp))

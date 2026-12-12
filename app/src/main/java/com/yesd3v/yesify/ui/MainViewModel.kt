@@ -556,8 +556,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun next() { controller?.seekToNextMediaItem() }
-    fun previous() { controller?.seekToPrevious() }
+    // After a song that wouldn't play, the player waits: moving on starts it again.
+    fun next() { controller?.run { seekToNextMediaItem(); if (playbackState == Player.STATE_IDLE) { prepare(); play() } } }
+    fun previous() { controller?.run { seekToPrevious(); if (playbackState == Player.STATE_IDLE) { prepare(); play() } } }
     fun seekTo(ms: Long) { controller?.seekTo(ms); refresh() }
     fun jumpTo(index: Int) { controller?.run { seekTo(index, 0); play() } }
     fun removeFromQueue(index: Int) { controller?.removeMediaItem(index) }
@@ -610,6 +611,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _playlistDialog = MutableStateFlow<PlaylistDialog?>(null)
     val playlistDialog: StateFlow<PlaylistDialog?> = _playlistDialog
 
+    private val startedAt = System.nanoTime() // older player notices were for a previous screen
     private val _toast = MutableStateFlow<Toast?>(null)
     val toast: StateFlow<Toast?> = _toast
     fun toast(text: String) { _toast.value = Toast(text) }
@@ -861,6 +863,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
             val c = MediaController.Builder(app, token).buildAsync().await()
             controller = c
+            launch { PlaybackService.notices.collect { n -> if (n != null && n.at > startedAt) toast(n.text) } }
             c.addListener(object : Player.Listener {
                 override fun onEvents(player: Player, events: Player.Events) = refresh()
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = recordListen()
@@ -903,7 +906,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             currentIndex = if (c.mediaItemCount == 0) -1 else c.currentMediaItemIndex,
             shuffle = c.shuffleModeEnabled,
             repeat = when (c.repeatMode) { Player.REPEAT_MODE_ALL -> Repeat.All; Player.REPEAT_MODE_ONE -> Repeat.One; else -> Repeat.Off },
-            error = c.playerError?.let { "Couldn't play: ${it.errorCodeName}" },
+            error = c.playerError?.let { "Couldn't play this song" },
         )
         // Lyrics are matched to the real length of the audio, so wait until it's known.
         if (current != null && c.duration > 0) loadLyrics(current, c.duration)

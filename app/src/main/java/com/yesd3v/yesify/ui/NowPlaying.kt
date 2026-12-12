@@ -3,6 +3,7 @@
 
 package com.yesd3v.yesify.ui
 
+import androidx.compose.ui.draw.alpha
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.scaleIn
@@ -156,10 +157,11 @@ fun NowPlayingScreen(vm: MainViewModel) {
                 Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                     BigButton(Icons.Rounded.SkipPrevious, "Previous", 46.dp, vm::previous)
                     Box(Modifier.size(76.dp), contentAlignment = Alignment.Center) {
-                        if (p.isBuffering && !p.isPlaying) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(54.dp))
-                        else Box(Modifier.size(76.dp).bounceClick(0.8f, onClick = vm::togglePlay), Alignment.Center) {
+                        val spin = slowLoadingAlpha(p.isBuffering && !p.isPlaying, p.track?.videoId)
+                        if (spin < 1f) Box(Modifier.size(76.dp).alpha(1f - spin).bounceClick(0.8f, onClick = vm::togglePlay), Alignment.Center) {
                             PlayPauseIcon(p.isPlaying, Color.White, Modifier.size(56.dp))
                         }
+                        if (spin > 0f) CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(54.dp).alpha(spin))
                     }
                     BigButton(Icons.Rounded.SkipNext, "Next", 46.dp, vm::next, enabled = p.hasNext)
                 }

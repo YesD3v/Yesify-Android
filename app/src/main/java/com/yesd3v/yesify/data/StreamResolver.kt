@@ -10,6 +10,7 @@ import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.DeliveryMethod
@@ -54,6 +55,27 @@ object StreamResolver {
     }
 
     fun forget(videoId: String) { cache.remove(videoId) }
+
+    /** True when YouTube itself says the song can't be played (not out yet here, removed, private...). */
+    fun isGone(e: Throwable): Boolean = generateSequence(e) { it.cause }.any { it is ContentNotAvailableException }
+
+    /** Why a song couldn't play, short enough for a toast. */
+    fun reason(e: Throwable): String {
+        val chain = generateSequence(e) { it.cause }.toList()
+        chain.firstOrNull { it is ReCaptchaException }?.let { return "YouTube is asking this connection to prove it isn't a bot. Try again later or on another network" }
+        chain.firstOrNull { it is java.net.UnknownHostException || it is java.net.ConnectException }?.let { return "no internet connection" }
+        chain.firstOrNull { it is java.net.SocketTimeoutException }?.let { return "the connection timed out" }
+        chain.firstOrNull { it is ContentNotAvailableException }?.let { c ->
+            // NewPipe wraps YouTube's words: Got error ERROR: "This video is unavailable"
+            val raw = c.message?.lineSequence()?.firstOrNull()?.trim().orEmpty()
+            val m = Regex("\"(.+)\"").find(raw)?.groupValues?.get(1) ?: raw
+            return if (m.isNotEmpty() && m.length < 120) "YouTube says: $m" else "YouTube won't play it here (it may not be out yet in your country)"
+        }
+        chain.firstNotNullOfOrNull { (it as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode }
+            ?.let { return "YouTube refused it ($it)" }
+        if (chain.any { it is NoSuchElementException || it.message?.startsWith("No audio stream") == true }) return "YouTube has no audio for it"
+        return chain.firstNotNullOfOrNull { it.message?.lineSequence()?.firstOrNull()?.take(100) } ?: "unknown error"
+    }
 
     /** Highest bitrate progressive audio, original language track first (dubbed tracks exist). */
     private fun pickAudio(streams: List<AudioStream>): AudioStream? =
