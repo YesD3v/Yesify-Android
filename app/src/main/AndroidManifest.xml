@@ -10,6 +10,11 @@
     <!-- Installs its own updates from GitHub releases. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Yield, the app that Yesify is now: whether it's on this phone already. -->
+    <queries>
+        <package android:name="com.yesd3v.yield" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -49,6 +54,17 @@
             android:name=".playback.ImportService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- Hands the library over to Yield, once you open that from here. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.library"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/library" />
+        </provider>
 
         <receiver
             android:name=".update.UpdateReceiver"

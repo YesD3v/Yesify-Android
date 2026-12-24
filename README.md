@@ -1,5 +1,9 @@
 # Yesify for Android
 
+> **Yesify is now [Yield](https://yesd3v.github.io/yield/)**, a new app made from scratch. This is Yesify's last version: open it, and it
+> offers to get Yield and to take your liked songs, playlists, imports and history along. Yesify itself goes on working as it is, without
+> further updates.
+
 The Yesify music player on your phone: YouTube Music's whole catalogue with no account and no ads, in a dark liquid-glass look. It's the Android version of [Yesify for Windows](https://github.com/YesD3v/Yesify-Desktop-App).
 
 **[Download the latest Yesify.apk](https://github.com/YesD3v/Yesify-Android/releases/latest)**, open it on your phone and allow the install. From then on, Yesify updates itself.
@@ -13,7 +17,7 @@ The Yesify music player on your phone: YouTube Music's whole catalogue with no a
 - **Import from Spotify**: paste (or share to Yesify) a public playlist, album or song link. It runs in the background and notifies you when it's done.
 - **Downloads**: save songs, albums or playlists to listen offline.
 - Background playback with lock screen and notification controls.
-- **Updates itself** from this repository's releases.
+- **Leads to Yield**: finds it, checks that it's the real one (same key, right checksum), and hands your library over once you confirm.
 
 ## Building
 

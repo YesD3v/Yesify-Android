@@ -90,7 +90,7 @@ object Updater {
             }
             val tag = json.optString("tag_name").ifEmpty { return@withContext null }
             val assets = json.optJSONArray("assets") ?: return@withContext null
-            val apk = (0 until assets.length()).map { assets.getJSONObject(it) }.firstOrNull { it.optString("name").endsWith(".apk") }
+            val apk = (0 until assets.length()).map { assets.getJSONObject(it) }.firstOrNull { it.optString("name").let { n -> n.endsWith(".apk") && !n.startsWith("Yield", true) } } // (Yield has its own way: MoveToYield)
                 ?: return@withContext null
             Release(tag.removePrefix("v"), apk.optString("browser_download_url"), apk.optLong("size"))
                 .takeIf { isNewer(it.version, BuildConfig.VERSION_NAME) }

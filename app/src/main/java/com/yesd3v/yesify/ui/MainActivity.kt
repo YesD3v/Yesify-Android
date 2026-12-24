@@ -6,7 +6,9 @@ package com.yesd3v.yesify.ui
 import android.content.Intent
 import android.os.Bundle
 import androidx.lifecycle.lifecycleScope
+import com.yesd3v.yesify.update.MoveToYield
 import com.yesd3v.yesify.update.UpdateReceiver
+import com.yesd3v.yesify.update.UpdateState
 import com.yesd3v.yesify.update.Updater
 import kotlinx.coroutines.launch
 import com.yesd3v.yesify.playback.ImportService
@@ -35,6 +37,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             Updater.resume(this@MainActivity) // back from "Allow from this source": carry on
             Updater.checkAndUpdate(this@MainActivity)
+            if (Updater.state.value is UpdateState.None) MoveToYield.look(this@MainActivity) // Yesify is now Yield
         }
     }
 

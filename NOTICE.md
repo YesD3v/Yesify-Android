@@ -29,7 +29,9 @@ is held by YesD3v:
    authors, may not be used for publicity without permission in writing.
 4. **The name and the logo aren't included** (section 7(e)). This license grants no rights under trademark
    law to the name "Yesify", the Yesify mark, or the Yesify icon. A modified version you share must go by
-   another name, with another icon. Saying truthfully that it's based on Yesify is fine.
+   another name, with another icon. Saying truthfully that it's based on Yesify is fine. The same goes for the name
+   "Yield" and its mark, which this app shows to lead to that one. Yield is a separate program under its own license;
+   none of it is part of Yesify.
 5. **Your promises are yours** (section 7(f)). If you share Yesify, or a modified version, and take on
    liability to the people you give it to (a warranty or a support contract, say), you must indemnify
    YesD3v and Yesify's authors for any liability that those promises directly impose on them.

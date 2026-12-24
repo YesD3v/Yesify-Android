@@ -25,6 +25,8 @@ import com.yesd3v.yesify.ui.MainActivity
 class UpdateReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_STATUS = "com.yesd3v.yesify.UPDATE_STATUS"
+        /** The same for Yield, the app that Yesify is now. */
+        const val ACTION_MOVE = "com.yesd3v.yesify.MOVE_STATUS"
         /** On the intent that reopens Yesify after an update; clears the "updated" notification. */
         const val EXTRA_UPDATED = "yesify.updated"
         const val NOTIFICATION_ID = 3001
@@ -33,19 +35,19 @@ class UpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             ACTION_STATUS -> when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-                PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                    @Suppress("DEPRECATION")
-                    val confirm = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
-                    else intent.getParcelableExtra(Intent.EXTRA_INTENT)
-                    confirm?.let { Updater.awaitUser(context, it) }
-                }
+                PackageInstaller.STATUS_PENDING_USER_ACTION -> question(intent)?.let { Updater.awaitUser(context, it) }
                 PackageInstaller.STATUS_SUCCESS -> Unit // Yesify is being replaced; MY_PACKAGE_REPLACED follows
                 PackageInstaller.STATUS_FAILURE_ABORTED -> Updater.installFailed(context, "The update was cancelled.")
                 else -> Updater.installFailed(context, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Android couldn't install the update.")
             }
+            ACTION_MOVE -> MoveToYield.heard(context, intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE), question(intent), intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
             Intent.ACTION_MY_PACKAGE_REPLACED -> updated(context)
         }
     }
+
+    @Suppress("DEPRECATION")
+    private fun question(intent: Intent): Intent? =
+        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java) else intent.getParcelableExtra(Intent.EXTRA_INTENT)
 
     private fun updated(context: Context) {
         val open = Intent(context, MainActivity::class.java)
