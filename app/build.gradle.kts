@@ -20,8 +20,8 @@ android {
         targetSdk = 36
         // Releases are dated, like the desktop app's: v2026.11.27 (a second one that day: 2026.11.27.2).
         // The in-app updater compares versionName with the latest GitHub release's tag.
-        versionCode = 2026122400
-        versionName = "2026.12.24"
+        versionCode = 2026122401
+        versionName = "2026.12.24.2"
         // Yesify is now Yield: where that is found, and its package (a test can point both somewhere else).
         buildConfigField("String", "MOVE_FROM", "\"${System.getenv("MOVE_FROM") ?: "https://api.github.com"}\"")
         buildConfigField("String", "MOVE_TO", "\"${System.getenv("MOVE_TO") ?: "com.yesd3v.yield"}\"")

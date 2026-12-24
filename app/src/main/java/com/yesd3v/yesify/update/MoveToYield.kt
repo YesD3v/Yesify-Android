@@ -15,7 +15,12 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.FileProvider
+import androidx.core.content.pm.PackageInfoCompat
 import com.yesd3v.yesify.BuildConfig
+import com.yesd3v.yesify.data.Downloads
+import com.yesd3v.yesify.data.Prefs
+import com.yesd3v.yesify.data.Sound
+import com.yesd3v.yesify.data.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -24,6 +29,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
@@ -61,6 +67,8 @@ object MoveToYield {
     /** What Yield listens for: a library that's handed over. It asks before it takes anything. */
     private const val HAND_OVER = "com.yesd3v.yield.LIBRARY"
     private const val DAY = 20 * 3_600_000L
+    /** The first Yield that takes over everything that's packed here (2026.12.24.2). An older one is replaced first. */
+    private const val SINCE = 2026122402L
 
     private val http = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
     private val _state = MutableStateFlow<MoveState>(MoveState.None)
@@ -74,7 +82,7 @@ object MoveToYield {
     /** Android's "install this app?" screen, to show again if it was put away. */
     private var confirm: Intent? = null
 
-    fun installed(context: Context) = runCatching { context.packageManager.getPackageInfo(YIELD, 0) }.isSuccess
+    fun installed(context: Context) = runCatching { PackageInfoCompat.getLongVersionCode(context.packageManager.getPackageInfo(YIELD, 0)) }.getOrDefault(0) >= SINCE
 
     private fun prefs(context: Context) = context.getSharedPreferences("move", Context.MODE_PRIVATE)
 
@@ -197,23 +205,47 @@ object MoveToYield {
         _state.value = MoveState.Ready
     }
 
-    /** Opens Yield, with the library: what's yours is shown there first, and taken over when you confirm. */
+    /** Opens Yield, with everything that's yours: it's shown there first, and taken over when you confirm. */
     suspend fun open(context: Context) {
         val opened = try {
-            // A copy of it, in the one folder that can be handed out.
-            val copy = withContext(Dispatchers.IO) {
-                val file = File(context.filesDir, "library.json")
-                if (file.isFile) file.copyTo(File(context.cacheDir, "move/library.json"), overwrite = true) else null
-            }
-            if (copy == null) false else {
+            // In the one folder that can be handed out.
+            val file = withContext(Dispatchers.IO) { everything(context)?.let { all -> File(context.cacheDir, "move").apply { mkdirs() }.resolve("library.json").apply { writeText(all.toString()) } } }
+            if (file == null) false else {
+                // The downloaded songs lie where they always did: Yield may read them from there, and nothing else.
+                context.grantUriPermission(YIELD, Uri.parse("content://${host(context)}/$SONGS/"), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
                 context.startActivity(Intent(HAND_OVER).setPackage(YIELD)
-                    .setDataAndType(FileProvider.getUriForFile(context, "${context.packageName}.library", copy), "application/json")
+                    .setDataAndType(FileProvider.getUriForFile(context, host(context), file), "application/json")
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
                 true
             }
         } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w("Yesify", "the library couldn't be handed over", e); false }
         if (!opened) context.packageManager.getLaunchIntentForPackage(YIELD)?.let { runCatching { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
         later(context)
+    }
+
+    private fun host(context: Context) = "${context.packageName}.library"
+    /** What the folder with the downloaded songs is called to the outside (see xml/library.xml). */
+    private const val SONGS = "songs"
+
+    private fun everything(context: Context): JSONObject? {
+        val library = runCatching { JSONObject(File(context.filesDir, "library.json").readText()) }.getOrDefault(JSONObject())
+        Prefs.init(context); Sound.init(context); Downloads.init(context.filesDir)
+        val songs = Downloads.tracks.value.mapNotNull { t -> Downloads.file(t.videoId)?.let { f -> t to f } }
+        return pack(library, songs, Prefs.hiddenSongs.value, Prefs.hiddenItems.value) { "content://${host(context)}/$SONGS/${it.name}" }
+    }
+
+    /**
+     * Everything there is to hand over: the library as it's kept, and with it what isn't in that file: which songs are downloaded and where
+     * they are, how Yesify looks and sounds, and what you're not interested in. Null when there's nothing of yours in it.
+     */
+    fun pack(library: JSONObject, songs: List<Pair<Track, File>>, hiddenSongs: Set<String>, hiddenItems: Set<String>, address: (File) -> String): JSONObject? {
+        val yours = listOf("liked", "saved", "playlists", "history").any { (library.optJSONArray(it)?.length() ?: 0) > 0 } || songs.isNotEmpty()
+        if (!yours) return null
+        return library
+            .put("downloads", JSONArray().also { a -> for ((t, f) in songs) a.put(JSONObject().put("t", t.toJson()).put("u", address(f)).put("n", f.length())) })
+            .put("settings", JSONObject().put("look", Prefs.look.value).put("colorMode", Prefs.colorMode.value).put("color", Prefs.color.value).put("brightness", Prefs.brightness.value.toDouble())
+                .put("eq", Sound.enabled.value).put("gains", JSONArray().also { a -> for (g in Sound.gains.value) a.put(g.toDouble()) }))
+            .put("hiddenSongs", JSONArray().also { a -> hiddenSongs.forEach(a::put) }).put("hiddenItems", JSONArray().also { a -> hiddenItems.forEach(a::put) })
     }
 
     private fun Intent.fresh(context: Context) = if (context is Activity) this else Intent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

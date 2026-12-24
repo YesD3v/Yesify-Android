@@ -43,6 +43,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Refresh
@@ -75,6 +76,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.yesd3v.yesify.data.Downloads
 import com.yesd3v.yesify.data.Library
 import com.yesd3v.yesify.update.MoveState
 import com.yesd3v.yesify.update.MoveToYield
@@ -126,7 +128,7 @@ fun MoveScreen() {
                     )
                 }
                 Text(
-                    if (ready) "Open it from here once, and it asks whether to take over what's yours. When that's done, you can remove Yesify."
+                    if (ready) "Open it from here once, and it asks whether to take over what's yours. When it says that everything is there, you can remove Yesify."
                     else "A new app, made from scratch. It's where all updates go from now on, and what's yours can come along.",
                     color = Color.White.copy(alpha = 0.62f), fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center,
                     modifier = Modifier.padding(top = 10.dp, start = 32.dp, end = 32.dp),
@@ -204,6 +206,7 @@ private fun Yours(modifier: Modifier) {
             Triple(Icons.AutoMirrored.Rounded.QueueMusic, "Your playlists", library.playlists.value.size),
             Triple(Icons.Rounded.Album, "Saved albums, playlists and artists", library.saved.value.size),
             Triple(Icons.Rounded.History, "Songs you've played", library.history.value.distinctBy { it.track.videoId }.size),
+            Triple(Icons.Rounded.DownloadDone, "Downloaded songs", Downloads.tracks.value.size),
         ).filter { it.third > 0 }
     }
     if (rows.isEmpty()) return
@@ -213,7 +216,7 @@ private fun Yours(modifier: Modifier) {
             Text(what, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, modifier = Modifier.weight(1f).padding(horizontal = 13.dp))
             Text("%,d".format(Locale.US, n), color = Mint, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
         }
-        Text("Downloaded songs stay behind: download them again in Yield.", color = Color.White.copy(alpha = 0.42f), fontWeight = FontWeight.Medium, fontSize = 12.5.sp, lineHeight = 17.sp,
+        Text("Your look, your equalizer and what you're not interested in come along too.", color = Color.White.copy(alpha = 0.42f), fontWeight = FontWeight.Medium, fontSize = 12.5.sp, lineHeight = 17.sp,
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp))
     }
 }

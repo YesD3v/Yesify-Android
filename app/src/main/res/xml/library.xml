@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- Only what's put here to be handed over: nothing else of the app's can be handed out. -->
+    <!-- Only what's put here to be handed over, and the downloaded songs: nothing else of the app's can be handed out. -->
     <cache-path name="move" path="move/" />
+    <files-path name="songs" path="downloads/" />
 </paths>

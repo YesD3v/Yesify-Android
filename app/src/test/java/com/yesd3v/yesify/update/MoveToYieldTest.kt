@@ -3,6 +3,7 @@
 
 package com.yesd3v.yesify.update
 
+import com.yesd3v.yesify.data.Track
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -29,4 +30,20 @@ class MoveToYieldTest {
     }
 
     @Test fun doesWithoutADigest() = assertNull(MoveToYield.read(release(asset("Yield.apk", null)))!!.sha256)
+
+    @Test fun everythingIsPacked() {
+        val file = java.io.File.createTempFile("song", ".audio").apply { writeText("12345"); deleteOnExit() }
+        val song = Track("aaaaaaaaaaa", "Flashing Lights", "Kanye West, Dwele", "Graduation", 237_000)
+        val library = JSONObject().put("liked", org.json.JSONArray().put(song.toJson()))
+        val all = MoveToYield.pack(library, listOf(song to file), setOf("aaaaaaaaaaa", "kanyewest|flashinglights"), setOf("Artist:UCx")) { "content://x.library/songs/${it.name}" }!!
+        assertEquals("Flashing Lights", all.getJSONArray("liked").getJSONObject(0).getString("t"))
+        val d = all.getJSONArray("downloads").getJSONObject(0)
+        assertEquals(listOf("aaaaaaaaaaa", "content://x.library/songs/${file.name}", 5L), listOf(d.getJSONObject("t").getString("v"), d.getString("u"), d.getLong("n")))
+        val s = all.getJSONObject("settings")
+        assertEquals(listOf("glass", "cover", 0.5, false, 5), listOf(s.getString("look"), s.getString("colorMode"), s.getDouble("brightness"), s.getBoolean("eq"), s.getJSONArray("gains").length()))
+        assertEquals(2, all.getJSONArray("hiddenSongs").length())
+        assertEquals("Artist:UCx", all.getJSONArray("hiddenItems").getString(0))
+    }
+
+    @Test fun nothingOfYoursIsNothing() = assertNull(MoveToYield.pack(JSONObject(), emptyList(), setOf("aaaaaaaaaaa"), emptySet()) { "" })
 }
